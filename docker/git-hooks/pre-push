@@ -13,12 +13,22 @@ set -eu
 # in sh made the first version silently match nothing.
 PATTERNS='WIFI_PASSWORD[[:space:]]*=[[:space:]]*[^[:space:]]{6,}|WIFI_SSID[[:space:]]*=[[:space:]]*[^[:space:]]{4,}|password[[:space:]]*=[[:space:]]*[^[:space:]]{6,}|BEGIN [A-Z ]*PRIVATE KEY|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}'
 
+# Out-of-repo literal scan list (known secret VALUES, never committed):
+# fixed-string grep against the pushed tree. Path resolves on host and in
+# container (repo-mounted fallback).
+SECLIST="${SECRET_LITERALS:-/mnt/data/inkyframe/.secret-literals}"
+[ -f "$SECLIST" ] || SECLIST="$(git rev-parse --show-toplevel)/.secret-literals"
+
 blocked=0
 while read -r local_ref local_oid _protocol _remote_ref _remote_oid; do
   # skip ref deletions / no-op refs
   case "$local_oid" in *[!0-9a-f]*) continue ;; esac
   [ "$local_oid" = "0000000000000000000000000000000000000000" ] && continue
   hits=$(git grep -I -nE "$PATTERNS" "$local_oid" 2>/dev/null || true)
+  if [ -f "$SECLIST" ]; then
+    lit=$(git grep -I -n -F -f "$SECLIST" "$local_oid" 2>/dev/null || true)
+    hits="${hits}${lit}"
+  fi
   if [ -n "$hits" ]; then
     echo "pre-push: BLOCKED — credential-shaped content in $local_ref:" >&2
     echo "$hits" >&2

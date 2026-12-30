@@ -3,6 +3,7 @@ captures/
 metrics/
 herdr/
 # --- secrets guardrail (remote is PUBLIC) ---
+.secret-literals
 ssh/
 secrets.py
 *.pem
