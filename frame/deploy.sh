@@ -15,7 +15,9 @@ set -eu
 PORT=${PORT:-}
 if [ -z "$PORT" ]; then
   for p in /host/dev/ttyACM0 /host/dev/ttyACM1 /host/dev/ttyACM2 /host/dev/ttyACM3 \
-           /dev/ttyACM0 /dev/ttyACM1 /dev/ttyACM2 /dev/ttyACM3; do
+           /host/dev/ttyACM4 /host/dev/ttyACM5 /host/dev/ttyACM6 /host/dev/ttyACM7 \
+           /dev/ttyACM0 /dev/ttyACM1 /dev/ttyACM2 /dev/ttyACM3 \
+           /dev/ttyACM4 /dev/ttyACM5 /dev/ttyACM6 /dev/ttyACM7; do
     if python3 -c "import os,sys; fd=os.open(sys.argv[1], os.O_RDWR|os.O_NOCTTY); os.close(fd)" "$p" 2>/dev/null; then
       PORT=$p
       break

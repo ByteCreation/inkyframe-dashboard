@@ -31,7 +31,8 @@ services:
     devices:
       - /dev/video0:/dev/video0
     device_cgroup_rules:
-      - 'c 166:* rmw'   # any ttyACM* minor (RP2040/RP2350 CDC)
+      - 'c 166:* rw'    # any ttyACM* minor (RP2040/RP2350 CDC); no m bit —
+                        # nodes pre-exist on the mount, no CAP_MKNOD in-container
     volumes:
       # The repo itself (rw) — code, git state, captures land here and survive
       # container recreation on /mnt/data.

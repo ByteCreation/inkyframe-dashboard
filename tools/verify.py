@@ -33,6 +33,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import urllib.request
 
 import numpy as np
@@ -41,7 +42,9 @@ from PIL import Image, ImageDraw, ImageFilter
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 CROP_DEFAULT = os.path.join(HERE, "panel-crop.json")
-SERVER_DEFAULT = "http://192.168.0.23:8090"
+# the verifier runs INSIDE the container; 192.168.0.23 is the host LAN alias
+# the board uses. Same service, container-local address (review P1-C).
+SERVER_DEFAULT = "http://127.0.0.1:8090"
 PANEL_W, PANEL_H = 800, 480
 # nonce block, mirrors dashboard/render.py _draw_nonce()
 NONCE_RECT = (592, 8, 792, 68)
@@ -129,7 +132,12 @@ def main():
     if args.capture:
         cap = args.capture
     else:
-        out = os.path.join(ROOT, "captures",
+        cap_dir = os.path.join(ROOT, "captures")
+        if not os.access(cap_dir, os.W_OK):   # captures/ is root-owned on the
+            cap_dir = os.path.join(tempfile.gettempdir(),   # bench; fall back
+                                   "inkyframe-captures")    # (review P1-D)
+        os.makedirs(cap_dir, exist_ok=True)
+        out = os.path.join(cap_dir,
                            "cam-verify-%s.png" % __import__("time").strftime("%Y%m%d-%H%M%S"))
         r = subprocess.run(["sh", os.path.join(HERE, "capture.sh"), out],
                            capture_output=True, text=True, timeout=60)
@@ -142,9 +150,25 @@ def main():
     truth = fetch_truth(args.server)
     sc = scores(cam, truth)
     ok = sc["content_ncc"] >= args.content_min and sc["nonce_ncc"] >= args.nonce_min
+    matched = "latest"
+    if not ok:
+        # nonce race (review P1-B): the panel can legitimately show the
+        # previous render for ~100s of every 300s cycle — re-diff against
+        # /latest-prev.jpg before calling FAIL.
+        try:
+            with urllib.request.urlopen(args.server + "/latest-prev.jpg",
+                                        timeout=10) as r:
+                prev = Image.open(io.BytesIO(r.read())).convert("RGB")
+        except Exception:
+            prev = None
+        if prev is not None:
+            sc2 = scores(cam, prev)
+            if sc2["content_ncc"] >= args.content_min and \
+                    sc2["nonce_ncc"] >= args.nonce_min:
+                ok, matched, sc = True, "prev", sc2
     if args.save_diff:
         save_diff(cam, truth, sc, args.save_diff)
-    print(json.dumps({"capture": cap, "server": args.server,
+    print(json.dumps({"capture": cap, "server": args.server, "matched": matched,
                       "pass": ok, **sc}, indent=2))
     return 0 if ok else 1
 

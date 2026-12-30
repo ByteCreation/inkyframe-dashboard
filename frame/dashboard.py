@@ -7,8 +7,8 @@
 #
 # Transport: USB CDC serial (the same wire the REPL lives on), NOT WiFi — the
 # board is permanently docked to the dev machine and WiFi was flaky at -75dBm.
-# Protocol (server side: dashboard/push.py):
-#   server -> board: "PING\n" ~1Hz (keeps the bounded drain below moving),
+# Protocol (server side: dashboard/server.py serial-link threads):
+#   server -> board: "PING\n" every 2s (keeps the bounded drain below moving),
 #                    "NEW <md5>\n" when the render hash changes
 #   board  -> server: "GET <md5>\n" when NEW differs from the local hash
 #   server -> board: "INKY <nbytes> <md5>\n" + "<hex>\n" (JPEG as hex)
@@ -26,6 +26,7 @@
 #             into the PSRAM framebuffer + update(). Nightly 03:00 taupe clear.
 
 import gc
+import os
 import sys
 import time
 
@@ -55,6 +56,7 @@ _sd_mounted = False
 _staged = None          # path of the currently-displayed image
 _dirty = False
 _cleared_day = None
+_waiting_drawn = False
 _fail_count = 0
 
 
@@ -134,11 +136,34 @@ def _draw_waiting():
     graphics.update()
 
 
+def _adopt_or_reset():
+    """Boot adoption (review P0-B): a valid /dash.jpg on flash survives resets,
+    so adopt it instead of showing the waiting screen until the next NEW. If the
+    image is gone but a hash file lingers, clear the hash so the next GET is
+    "-" (forces a stream)."""
+    global _staged
+    if _staged is not None:
+        return
+    path = _stage_path()
+    try:
+        if os.path.getsize(path) > 0:
+            _staged = path
+            _dirty = True
+            return
+    except OSError:
+        pass
+    try:
+        os.remove(HASH_FILE)
+    except OSError:
+        pass
+
+
 def update():
     """Drain the serial handshake; fetch a new JPEG when the server offers one."""
     global _staged, _dirty, _fail_count
     gc.collect()
     try:
+        _adopt_or_reset()
         lines = []
         deadline = time.time() + DRAIN_WINDOW
         while time.time() < deadline:
@@ -153,10 +178,12 @@ def update():
                 h = line[4:].decode().strip()
                 if h and h != _read_hash():
                     new_hash = h
-        # Per-cycle sync: announce the hash we want (the NEW one if seen,
-        # else our local hash, else "-"). The server streams the current JPEG
-        # on mismatch even if NEW was missed (fresh boot / lost hash file).
-        want = new_hash or (_read_hash() or "-")
+        # Per-cycle sync GET. A NEW-carrying GET means "I do not have this,
+        # send it" -> always "-" so the equal-hash skip never swallows it
+        # (review P0-A). An up-to-date board GETs its local hash so the server
+        # skips the pointless ~160KB stream. Fresh boot: hash file cleared by
+        # _adopt_or_reset -> "-" -> stream.
+        want = "-" if new_hash else (_read_hash() or "-")
         sys.stdout.write("GET %s\n" % want)
         sys.stdout.flush()
         # server replies "INKY <nbytes> <md5>\n" + "<hex>\n", or stays silent
@@ -195,7 +222,9 @@ def update():
         _dirty = True
         _fail_count = 0
         _warn_led(False)
-    except OSError as e:
+    except (OSError, ValueError) as e:
+        # ValueError: int()/unhexlify()/decode() on a malformed stream —
+        # the loop must never crash (review P0-D).
         _fail_count += 1
         print("dashboard: serial fetch failed (%s) — keeping last good image" % e)
         if _fail_count >= 3:
@@ -204,10 +233,12 @@ def update():
 
 def draw():
     """Panel update ONLY when a new image arrived (refresh-on-change)."""
-    global _dirty, _cleared_day
+    global _dirty, _cleared_day, _waiting_drawn
     if _staged is None:
-        _draw_waiting()
-        return
+        if not _waiting_drawn:
+            _draw_waiting()
+            _waiting_drawn = True   # one draw, then idle: repeated identical
+        return                      # ACeP refreshes wear the panel (P2-H)
     lt = time.localtime()
     if lt.tm_hour == 3 and _cleared_day != lt.tm_yday:
         # nightly taupe clear (ghosting control); forces one extra refresh

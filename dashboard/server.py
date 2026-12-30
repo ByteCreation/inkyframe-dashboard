@@ -41,7 +41,10 @@ REFRESH_INTERVAL = float(os.environ.get("REFRESH_INTERVAL", "300"))
 JPEG_QUALITY = 78
 
 # Current state: {"jpeg": bytes, "hash": str, "ts": float} guarded by _state_lock.
+# _prev_state keeps the previous render served at /latest-prev.jpg so the
+# vision verifier can PASS a panel that is one render stale (review P1-B).
 _state = None
+_prev_state = None
 _state_lock = threading.Lock()
 
 
@@ -62,8 +65,9 @@ def render_once():
     m = metrics.sample()
     jpeg = render_to_jpeg(m, nonce, ts)
     digest = hashlib.md5(jpeg).hexdigest()
-    global _state
+    global _state, _prev_state
     with _state_lock:
+        _prev_state = _state
         _state = {"jpeg": jpeg, "hash": digest, "ts": ts}
     print("[render] ts=%.0f hash=%s %d bytes (%.1f KB) took %.2fs nonce=%s"
           % (ts, digest, len(jpeg), len(jpeg) / 1024.0, time.time() - t0, nonce),
@@ -115,6 +119,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(st["jpeg"])))
             self.end_headers()
             self.wfile.write(st["jpeg"])
+        elif path == "/latest-prev.jpg":
+            with _state_lock:
+                st = _prev_state
+            if st is None:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(st["jpeg"])))
+            self.end_headers()
+            self.wfile.write(st["jpeg"])
         elif path == "/health":
             body = b"ok"
             self.send_response(200)
@@ -147,7 +162,9 @@ class Handler(BaseHTTPRequestHandler):
 # --------------------------------------------------------------------------
 _serial_fd = None
 _serial_port = None
-_serial_lock = threading.Lock()
+# RLock: _serial_write calls _serial_close on OSError while holding the lock
+# (review P0-C) — a plain Lock would deadlock there.
+_serial_lock = threading.RLock()
 _last_notified = None
 
 # Probe order: explicit env override, then the ro-mounted host /dev (survives
@@ -155,8 +172,8 @@ _last_notified = None
 # container-local nodes. Stale binds ENXIO and are skipped by the open test.
 _SERIAL_CANDIDATES = (
     ([os.environ["INKYFRAME_SERIAL"]] if os.environ.get("INKYFRAME_SERIAL") else [])
-    + ["/host/dev/ttyACM%d" % i for i in range(4)]
-    + ["/dev/ttyACM%d" % i for i in range(4)]
+    + ["/host/dev/ttyACM%d" % i for i in range(8)]
+    + ["/dev/ttyACM%d" % i for i in range(8)]
 )
 
 
@@ -169,6 +186,14 @@ def _serial_open():
             fd = os.open(cand, os.O_RDWR | os.O_NOCTTY)
         except OSError:
             continue
+        try:
+            # raw mode: kernel tty defaults include ECHO, which would echo the
+            # board's GET line back to it (review P1)
+            import termios
+            import tty as tty_mod
+            tty_mod.setraw(fd)
+        except Exception:
+            pass
         _serial_fd = fd
         _serial_port = cand
         print("[serial] link up on %s" % cand, flush=True)
@@ -186,7 +211,8 @@ def _serial_close():
             except OSError:
                 pass
             _serial_fd = None
-            print("[serial] link down — will retry", flush=True)
+            print("[serial] link down (%s) — will retry" % _serial_port,
+                  flush=True)
 
 
 def _serial_write(data):
@@ -199,7 +225,9 @@ def _serial_write(data):
                 n = os.write(_serial_fd, buf)
                 buf = buf[n:]
     except OSError:
-        pass
+        # dead fd (unplug/replug): drop it so the tick re-probes (P0-C).
+        # RLock makes this re-entrant from the writer's own lock hold.
+        _serial_close()
 
 
 _serial_reader_thread = None
@@ -215,7 +243,10 @@ def _serial_reader():
             _serial_close()
             return
         if not chunk:
-            continue
+            # EOF (device unplugged): b"" here, not an OSError. Closing lets
+            # the tick re-probe; "continue" would spin at 100% CPU (P0-C).
+            _serial_close()
+            return
         buf += chunk
         while b"\n" in buf:
             line, buf = buf.split(b"\n", 1)
@@ -226,8 +257,11 @@ def _serial_reader():
             with _state_lock:
                 st = _state
             # skip when the board is already up to date (per-cycle sync GET);
-            # "-" means "send whatever is current" (fresh board).
-            if st is None or (h and h != "-" and h == st["hash"]):
+            # "-" means "send whatever is current" (fresh board). A GET that
+            # carries the CURRENT hash would mean "I do not have it" (NEW
+            # cycle) and is sent by the board as "-" instead (review P0-A);
+            # a non-"-" GET equal to current is therefore an up-to-date board.
+            if st is None or not h or (h != "-" and h == st["hash"]):
                 continue
             jpeg = st["jpeg"]
             _serial_write("INKY %d %s\n" % (len(jpeg), st["hash"]))
