@@ -1,0 +1,33 @@
+# inkyframe — btop-style dashboard on a Pimoroni Inky Frame 7.3"
+
+Server-rendered dashboard for the Inky Frame 7.3" (Pico 2 W, 800×480 7-colour
+ACeP e-paper), developed autonomously with a webcam feedback loop: a C920 looks
+at the display so the dev agent can verify every render without a human.
+
+## Layout
+| Path | What |
+|---|---|
+| `docker/` | inkyframe-dev container (herdr + opencode dev env) + ssh sidecar, mirroring downlink-dev; also hosts the dashboard HTTP service (:8090) |
+| `dashboard/` | renderer (P3): host metrics → 800×480 palette-dithered JPEG + nonce block; HTTP `/state.json`, `/latest.jpg` |
+| `frame/` | MicroPython thin client for the board (P4): poll → fetch JPEG → `jpegdec` → `update()`; deploys via mpremote over /dev/ttyACM0 |
+| `tools/capture.sh` | vision capture with locked camera focus (focus_absolute=40, AF off) |
+| `captures/`, `metrics/` | run artifacts (gitignored) |
+
+## Hardware ground truth (verified on the bench 2026-12-30)
+- Panel 800×480, 7-colour ACeP + taupe dither; **full-frame refresh 25–40 s, no
+  partial mode**; refresh-on-change + nightly taupe-clear against ghosting.
+- Pico 2 W / RP2350: 520 KB SRAM, 4 MB flash (2 MB user FS, ~240 KB free),
+  8 MB PSRAM dedicated to the display framebuffer (144 KB @ 3 bpp).
+- MicroPython (Pimoroni build); USB enumerates as **CDC serial only** → deploy
+  via mpremote/Thonny, not USB copy.
+- SD slot optional: FAT32/MBR card verified mountable frame-side; internal-flash
+  staging is the default path (card used only if present).
+
+## Phase status
+- [x] P0 host prep (groups, v4l-utils, camera focus lock, SD card, research)
+- [ ] P1 container up
+- [ ] P2 laptop herdr attach
+- [ ] P3 renderer v1
+- [ ] P4 frame client first light
+- [ ] P5 vision verifier loop
+- [ ] P6 docs + tuning

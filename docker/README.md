@@ -1,0 +1,37 @@
+# inkyframe-dev — docker setup
+
+Mirrors the downlink-dev pattern: main dev container (herdr server + opencode +
+dashboard service) + sshd sidecar sharing the herdr socket dir. See `../README.md`
+for the project itself.
+
+## One-time host prep
+1. `./prepare-build.sh` — fetches the herdr bootstrap binary into `bin/`
+   (gitignored, sha256-verified) and creates `/mnt/data/inkyframe/{herdr,metrics,ssh/host-keys}`.
+2. Laptop public key → `ssh/authorized_keys` (chmod 600, uid 1000). The file bind
+   mount is **inode-pinned**: edit in place only, never replace/sed -i the file.
+3. `docker compose up -d --build`
+
+## Laptop attach
+`~/.ssh/config`:
+```
+Host inkyframe-dev
+  HostName 192.168.0.23
+  Port 2225
+  User dev
+  IdentityFile <the laptop batoubot key>
+```
+then `herdr --remote inkyframe-dev` (client >= 0.9.5).
+
+## Ports / devices
+| Resource | Value |
+|---|---|
+| Dashboard HTTP | 192.168.0.23:8090 (Inky Frame thin client fetches here) |
+| ssh sidecar | 192.168.0.23:2225 → 2222 (herdr remote attach) |
+| Frame serial | /dev/ttyACM0 passthrough (mpremote flashing) |
+| Webcam | /dev/video0 passthrough (C920 vision loop) |
+| Host metrics | /proc + /sys read-only mounts; metrics/ for GPU JSON drops |
+
+## GitHub
+Public repo push pending: deploy keypair lives at `/mnt/data/github-keys/inkyframe/`
+(pub key to be added as a **write** deploy key on the new repo). Remote wired
+once the repo exists.

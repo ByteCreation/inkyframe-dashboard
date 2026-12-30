@@ -1,0 +1,16 @@
+# inkyframe-ssh sidecar — key-only sshd for `herdr --remote inkyframe-dev`.
+# StrictModes left at default (passes: authorized_keys uid-1000 + non-writable,
+# .ssh 700 dev-owned — downlink reviewer amendment 3).
+Port 2222
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AuthorizedKeysFile /home/dev/.ssh/authorized_keys
+AllowUsers dev
+HostKey /etc/ssh/host-keys/ssh_host_ed25519_key
+HostKey /etc/ssh/host-keys/ssh_host_rsa_key
+UsePAM no
+X11Forwarding no
+MaxAuthTries 3
+LoginGraceTime 20

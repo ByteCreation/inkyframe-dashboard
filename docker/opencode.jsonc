@@ -1,0 +1,46 @@
+// OpenCode config — inkyframe-dev container.
+// Provider: batoubot inference orchestrator on the host machine, reached via
+// host.docker.internal (extra_hosts in compose.yaml; mDNS names don't resolve
+// in containers). Default model: Qwen4-35B-A3B · 262K · Strata — the batoubot
+// daily driver. Add more orchestrator models here if needed (roster: curl
+// http://host.docker.internal:8010/v1/models).
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "llama-local/qwen4-35b-a3b-strata",
+  "providers": {
+    "llama-local": {
+      "name": "batoubot orchestrator",
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "settings": {
+        "baseURL": "http://host.docker.internal:8010/v1"
+      },
+      "models": {
+        "qwen4-35b-a3b-strata": {
+          "modelID": "qwen4-35b-a3b-strata",
+          "name": "Qwen4-35B-A3B · 262K · Strata · fastest",
+          "description": "Qwen4-35B-A3B Unsloth UD-IQ4_XS GGUF route via Strata q4-lite. One instance per GPU on the host, --parallel 2 per slot, MTP on, int8 KV, context 262144. Tool-calling, thinking, vision. batoubot default boot model.",
+          "family": "qwen",
+          "releaseDate": "2026-12-09",
+          "capabilities": {
+            "tools": true,
+            "temperature": true,
+            "reasoning": { "supported": true },
+            "input": ["text", "image"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 262144,
+            "input": 262144,
+            "output": 32768
+          },
+          "variants": [
+            { "id": "off",   "name": "Thinking · off",   "settings": { "reasoningEffort": "off"   } },
+            { "id": "low",   "name": "Thinking · low",   "settings": { "reasoningEffort": "low"   } },
+            { "id": "high",  "name": "Thinking · high",  "settings": { "reasoningEffort": "high"  } },
+            { "id": "xhigh", "name": "Thinking · xhigh", "settings": { "reasoningEffort": "xhigh" } }
+          ]
+        }
+      }
+    }
+  }
+}
