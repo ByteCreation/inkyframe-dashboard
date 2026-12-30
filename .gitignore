@@ -3,6 +3,7 @@ captures/
 metrics/
 herdr/
 opencode-state/
+opencode-data/
 # --- secrets guardrail (remote is PUBLIC) ---
 .secret-literals
 ssh/

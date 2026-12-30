@@ -52,6 +52,12 @@ services:
       - /mnt/data/inkyframe/herdr:/home/dev/.config/herdr
       # opencode session state — sessions outlive container recreation
       - /mnt/data/inkyframe/opencode-state:/home/dev/.local/state/opencode
+      # opencode XDG DATA dir — session/message history (opencode.db). MUST be
+      # mounted: unmounted, it lives in the container layer and any recreate
+      # wipes agent context (observed 2026-12-30: force-recreate for /host/dev
+      # passthrough destroyed both live dev sessions' history). Host dir is
+      # uid-1000-owned so dev can write.
+      - /mnt/data/inkyframe/opencode-data:/home/dev/.local/share/opencode
       # GitHub deploy key for the public repo (push), read-only
       - /mnt/data/github-keys/inkyframe:/run/secrets/inkyframe-keys:ro
       # sshd host keys + authorized keys (in-container sshd front)
