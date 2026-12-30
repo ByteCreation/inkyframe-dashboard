@@ -44,4 +44,6 @@ The remote (`github.com/ByteCreation/inkyframe-dashboard`) is **public**. Hard r
 - [x] P4 frame client first light (waiting-screen proof). 2026-12-30: WiFi dropped
   per owner (board docked via USB); client switched to USB serial transport.
 - [ ] P5 vision verifier loop
+- [ ] P3b dashboard v2: btop-style TUI + herdr agents panel + 5-min history windows
+      (brief: AGENTS.md "Dashboard v2 brief"; host bridge tools/host-agents.sh)
 - [ ] P6 docs + tuning

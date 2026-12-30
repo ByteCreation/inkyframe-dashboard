@@ -68,6 +68,21 @@ webcam pointed at the panel. Full state: `README.md` (phases) + `docker/README.m
 - Dashboard service auto-starts only when `dashboard/server.py` exists (entrypoint guard).
 - First post-boot fetch races DHCP; client waits for a lease (`_ensure_ip`).
 
+## Dashboard v2 brief (owner, 2026-12-30)
+
+The panel dashboard becomes a btop-style ASCII TUI (800×480, 7-colour ACeP) showing:
+
+- **AGENTS**: herdr active agents (machine · group · index, status dot) each with a
+  one-line activity summary. Source: **host-side bridge** (`tools/host-agents.sh`,
+  host-metrics.sh pattern) writing `agents.json` into the shared metrics dir;
+  summaries via the herdr agent-read terminal-tail heuristic (owner decision — no
+  helper agent). The container-local herdr server only sees inkyframe-dev agents;
+  the bridge is what makes the global view possible.
+- **5-minute windows**: GPU0/GPU1 VRAM + util, CPU activity, RAM usage trended over
+  the last 5 min (the refresh cadence) — sparkline/bar history, not just instants.
+- **Other btop parts** if space allows: per-core bars, disk, net, top procs, uptime.
+- Visual target: ASCII box-drawing, section headers, status colours — beautiful TUI.
+
 ## Current state (2026-12-30, later)
 
 P0–P4 done. **WiFi dropped per owner** (board docked to dev machine): frame client and
