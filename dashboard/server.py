@@ -153,14 +153,27 @@ _last_notified = None
 
 def _serial_open():
     global _serial_fd
+    if _serial_fd is not None:
+        return True
     try:
         _serial_fd = os.open(SERIAL_PORT, os.O_RDWR | os.O_NOCTTY)
         print("[serial] link up on %s" % SERIAL_PORT, flush=True)
         return True
-    except OSError as exc:
-        print("[serial] %s unavailable (%s) — link idle" % (SERIAL_PORT, exc),
-              flush=True)
-        return False
+    except OSError:
+        return False          # silent: retried by the tick thread (board may
+                              # be absent or mid power-cycle)
+
+
+def _serial_close():
+    global _serial_fd
+    with _serial_lock:
+        if _serial_fd is not None:
+            try:
+                os.close(_serial_fd)
+            except OSError:
+                pass
+            _serial_fd = None
+            print("[serial] link down — will retry", flush=True)
 
 
 def _serial_write(data):
@@ -176,6 +189,9 @@ def _serial_write(data):
         pass
 
 
+_serial_reader_thread = None
+
+
 def _serial_reader():
     """Read board lines; answer GET <md5> with the current JPEG (hex line)."""
     buf = b""
@@ -183,6 +199,7 @@ def _serial_reader():
         try:
             chunk = os.read(_serial_fd, 256)
         except OSError:
+            _serial_close()
             return
         if not chunk:
             continue
@@ -205,9 +222,13 @@ def _serial_reader():
 
 
 def _serial_tick():
-    """PING heartbeat + NEW on render change."""
+    """PING heartbeat + NEW on render change; reconnects after power cycles."""
     global _last_notified
     while True:
+        if _serial_fd is None and not _serial_open():
+            time.sleep(2)
+            continue
+        _serial_start_readers()   # idempotent: covers first start + reconnect
         _serial_write("PING\n")
         with _state_lock:
             st = _state
@@ -218,15 +239,21 @@ def _serial_tick():
         time.sleep(2)
 
 
+def _serial_start_readers():
+    global _serial_reader_thread
+    if _serial_reader_thread is None or not _serial_reader_thread.is_alive():
+        _serial_reader_thread = threading.Thread(target=_serial_reader, daemon=True)
+        _serial_reader_thread.start()
+
+
 def main():
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("[dashboard] listening on port %d (refresh every %.0fs)"
           % (PORT, REFRESH_INTERVAL), flush=True)
     t = threading.Thread(target=render_loop, daemon=True)
     t.start()
-    if _serial_open():
-        threading.Thread(target=_serial_reader, daemon=True).start()
-        threading.Thread(target=_serial_tick, daemon=True).start()
+    _serial_open()
+    threading.Thread(target=_serial_tick, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
