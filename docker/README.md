@@ -35,6 +35,23 @@ Host inkyframe-dev
 | Webcam | /dev/video0 passthrough (C920 vision loop) |
 | Host metrics | /proc + /sys read-only mounts; metrics/ for GPU JSON drops |
 
+## Rebuild from zero
+
+1. **Host:** docker + free ports 8090/2225; deploy key (write access) at
+   `/mnt/data/github-keys/inkyframe/`; laptop pubkey in `ssh/authorized_keys`;
+   host user in `dialout`+`video` groups (host-side serial/camera tools).
+2. `git clone git@github.com:ByteCreation/inkyframe-dashboard.git /mnt/data/inkyframe`
+   (or reuse an existing clone at that path).
+3. `sh docker/prepare-build.sh` (herdr bootstrap + host state dirs) and
+   `sh tools/install-hooks.sh` (pre-push secret scan).
+4. `cd docker && docker compose up -d --build` — main container only (sshd inside).
+5. **Board:** Pimoroni MicroPython firmware preflashed; put `WIFI_SSID`/`WIFI_PASSWORD`
+   in the board's `/secrets.py`; `sh frame/deploy.sh` while the board is awake; SD card
+   optional (FAT32/MBR, mounted at `/sd` if present).
+6. **Camera:** C920 on `/dev/video0` aimed at the panel; `tools/capture.sh` re-applies the
+   focus lock (`focus_absolute=40`, AF off) on every capture.
+7. **Verify:** `curl :8090/health`; then the capture loop in `../AGENTS.md`.
+
 ## Secrets (public remote)
 
 `ssh/`, `secrets.py`, `*.pem`, `*.key`, `.env*` are gitignored; `docker/git-hooks/pre-push`
