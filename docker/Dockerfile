@@ -11,7 +11,7 @@ FROM debian:bookworm-slim
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      git openssh-client curl ca-certificates unzip \
+      git openssh-client openssh-server curl ca-certificates unzip \
       python3 python3-venv \
       ffmpeg v4l-utils \
       procps iproute2 nano less jq \
@@ -50,6 +50,15 @@ WORKDIR /home/dev
 # (docker/prepare-build.sh); executable bit is preserved by COPY.
 COPY --chown=dev:dev bin/herdr /usr/local/bin/herdr
 
+# In-container sshd front (laptop `ssh inkyframe-dev` = dev shell HERE, not a
+# sidecar; owner directive 2026-12-30). Config is key-only, port 2222.
+COPY sshd_config /etc/ssh/sshd_config
+
+# Symlinks onto the default PATH so tools resolve in EVERY shell context
+# (non-interactive ssh commands get sshd's env, not ~/.bashrc).
+RUN ln -sf /home/dev/.opencode/bin/opencode /usr/local/bin/opencode \
+ && ln -sf /opt/venv/bin/mpremote /usr/local/bin/mpremote
+
 # opencode — current release line (host batoubot runs 2.7.x)
 RUN curl -fsSL https://opencode.ai/install | bash
 ENV PATH="/home/dev/.opencode/bin:${PATH}"
@@ -59,7 +68,8 @@ RUN printf '%s\n' 'export PATH="/opt/venv/bin:/home/dev/.opencode/bin:${PATH}"' 
 # git identity (public-repo deploy key wired once the repo exists)
 RUN git config --global user.name "batoubot-adam" \
  && git config --global user.email "adam@batoubot.local" \
- && git config --global init.defaultBranch main
+ && git config --global init.defaultBranch main \
+ && git config --global core.sshCommand 'ssh -i /run/secrets/inkyframe-keys/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new'
 
 # OpenCode config: llama-local provider -> batoubot orchestrator on the host
 COPY --chown=dev:dev opencode.jsonc /home/dev/.config/opencode/opencode.jsonc
@@ -67,6 +77,17 @@ COPY --chown=dev:dev opencode.jsonc /home/dev/.config/opencode/opencode.jsonc
 # herdr <-> opencode integration (agent status + session restore within the
 # container's own herdr). Baked at build time so it survives recreation.
 RUN herdr integration install opencode
+
+# Build-time verification: fail LOUDLY if anything the project needs is missing
+# from the image. 2026-12-30: a rebuild silently produced an image without
+# ffmpeg/v4l2-ctl (and a user shell hit "opencode: not found"); this gate makes
+# that impossible to ship again.
+RUN command -v opencode >/dev/null \
+ && command -v mpremote >/dev/null \
+ && command -v ffmpeg >/dev/null \
+ && command -v v4l2-ctl >/dev/null \
+ && python3 -c "import PIL, numpy" \
+ && echo BUILD-CHECKS-OK
 
 # Entrypoint: guarded herdr server start + dashboard supervisor (P3).
 COPY --chown=root:root --chmod=755 entrypoint.sh /usr/local/bin/entrypoint.sh

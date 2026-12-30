@@ -16,9 +16,12 @@ services:
     # resolve in containers, so use the host-gateway alias (see opencode.jsonc).
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # Dashboard HTTP for the Inky Frame thin client (LAN-only bind).
+    # Dashboard HTTP for the Inky Frame thin client (LAN-only bind) +
+    # ssh front: laptop `ssh inkyframe-dev` / `herdr --remote inkyframe-dev`
+    # land directly in this container's dev shell.
     ports:
       - "192.168.0.23:8090:8090"
+      - "192.168.0.23:2225:2222"
     # Hardware passthrough: frame USB serial (mpremote flashing) + webcam
     # (vision loop). Container user needs GID 20/44 — see Dockerfile.
     devices:
@@ -36,6 +39,13 @@ services:
       # herdr state (unix socket + config) — SHARED with the ssh sidecar
       # (same host dir = same socket inode; downlink-ssh mechanism).
       - /mnt/data/inkyframe/herdr:/home/dev/.config/herdr
+      # opencode session state — sessions outlive container recreation
+      - /mnt/data/inkyframe/opencode-state:/home/dev/.local/state/opencode
+      # GitHub deploy key for the public repo (push), read-only
+      - /mnt/data/github-keys/inkyframe:/run/secrets/inkyframe-keys:ro
+      # sshd host keys + authorized keys (in-container sshd front)
+      - /mnt/data/inkyframe/ssh/host-keys:/etc/ssh/host-keys:rw
+      - /mnt/data/inkyframe/ssh/authorized_keys:/home/dev/.ssh/authorized_keys:ro
     mem_limit: 4g
     restart: unless-stopped
     logging:
@@ -44,36 +54,9 @@ services:
         max-size: "50m"
         max-file: "5"
 
-  # sshd front for laptop remote-attach: `herdr --remote inkyframe-dev`.
-  # Laptop ~/.ssh/config:
-  #   Host inkyframe-dev
-  #     HostName 192.168.0.23
-  #     Port 2225
-  #     User dev
-  #     IdentityFile <the laptop batoubot key>
-  # Key-only auth; LAN-IP bind (not 0.0.0.0) — host-IP change requires an edit here.
-  inkyframe-ssh:
-    build:
-      context: .
-      dockerfile: sshd.Dockerfile
-    image: inkyframe-ssh:latest
-    container_name: inkyframe-ssh
-    hostname: inkyframe-ssh
-    init: true
-    ports:
-      - "192.168.0.23:2225:2222"
-    volumes:
-      # Authorized keys (file bind mount — inode-pinned: edit in place only,
-      # never sed -i / atomic renames; see docker/README.md).
-      - /mnt/data/inkyframe/ssh/authorized_keys:/home/dev/.ssh/authorized_keys:ro
-      # Shared herdr socket dir (same host dir as the main service).
-      - /mnt/data/inkyframe/herdr:/home/dev/.config/herdr:rw
-      # Persisted sshd host keys — stable fingerprints across rebuilds.
-      - /mnt/data/inkyframe/ssh/host-keys:/etc/ssh/host-keys:rw
-    mem_limit: 256m
-    restart: unless-stopped
-    logging:
-      driver: json-file
-      options:
-        max-size: "50m"
-        max-file: "5"
+  # NOTE: the alpine sshd sidecar (inkyframe-ssh) was REMOVED 2026-12-30 —
+  # ssh now runs IN the main container (see ports/volumes above), so
+  # `ssh inkyframe-dev` and `herdr --remote inkyframe-dev` land directly in
+  # the dev shell. The sidecar stranded users in an ash shell with no
+  # opencode (owner directive: dev happens in this container). sshd.Dockerfile
+  # is kept for reference only.
