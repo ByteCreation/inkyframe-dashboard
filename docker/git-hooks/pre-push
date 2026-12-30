@@ -1,0 +1,30 @@
+#!/bin/sh
+# pre-push secret scan — the remote (github.com/ByteCreation/inkyframe-dashboard)
+# is PUBLIC. Scans every pushed tree for credential-shaped content; any hit
+# blocks the push (exit 1). Install per clone: `sh tools/install-hooks.sh`.
+#
+# Patterns target *values*, not documentation: docs may name WIFI_PASSWORD etc.,
+# only assignments with real quoted values, private-key blocks, and token shapes
+# match. secrets.py.example-style empty placeholders do NOT match.
+set -eu
+
+PATTERNS='WIFI_PASSWORD[[:space:]]*=[[:space:]]*'"'"'?"[^'"'"']"'"'"'{6,}|WIFI_SSID[[:space:]]*=[[:space:]]*'"'"'?"[^'"'"']"'"'"'{4,}|password[[:space:]]*=[[:space:]]*'"'"'?"[^'"'"']"'"'"'{6,}|BEGIN [A-Z ]*PRIVATE KEY|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}'
+
+blocked=0
+while read -r local_ref local_oid _protocol _remote_ref _remote_oid; do
+  # skip ref deletions / no-op refs
+  case "$local_oid" in *[!0-9a-f]*) continue ;; esac
+  [ "$local_oid" = "0000000000000000000000000000000000000000" ] && continue
+  hits=$(git grep -I -nE "$PATTERNS" "$local_oid" 2>/dev/null || true)
+  if [ -n "$hits" ]; then
+    echo "pre-push: BLOCKED — credential-shaped content in $local_ref:" >&2
+    echo "$hits" >&2
+    blocked=1
+  fi
+done
+
+if [ "$blocked" -eq 1 ]; then
+  echo "pre-push: push refused. Remove the secret, or add it to .gitignore + rotate it." >&2
+  exit 1
+fi
+exit 0

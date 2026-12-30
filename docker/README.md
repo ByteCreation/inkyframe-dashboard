@@ -31,6 +31,12 @@ then `herdr --remote inkyframe-dev` (client >= 0.9.5).
 | Webcam | /dev/video0 passthrough (C920 vision loop) |
 | Host metrics | /proc + /sys read-only mounts; metrics/ for GPU JSON drops |
 
+## Secrets (public remote)
+
+`ssh/`, `secrets.py`, `*.pem`, `*.key`, `.env*` are gitignored; `docker/git-hooks/pre-push`
+scans pushed trees and blocks credential-shaped content (install: `sh tools/install-hooks.sh`).
+Rules + audit note: `../README.md` § "Public repo — secrets rules".
+
 ## GitHub
 Public repo push pending: deploy keypair lives at `/mnt/data/github-keys/inkyframe/`
 (pub key to be added as a **write** deploy key on the new repo). Remote wired

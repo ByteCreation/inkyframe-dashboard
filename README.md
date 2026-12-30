@@ -23,6 +23,19 @@ at the display so the dev agent can verify every render without a human.
 - SD slot optional: FAT32/MBR card verified mountable frame-side; internal-flash
   staging is the default path (card used only if present).
 
+## Public repo — secrets rules
+
+The remote (`github.com/ByteCreation/inkyframe-dashboard`) is **public**. Hard rules:
+
+- **Never commit credentials**: board `secrets.py` (WiFi SSID/password), private keys, tokens.
+  `ssh/`, `secrets.py`, `*.pem`, `*.key`, `.env*` are gitignored. The push deploy key lives
+  **outside** the repo at `/mnt/data/github-keys/inkyframe/`.
+- **pre-push secret scan**: `docker/git-hooks/pre-push` greps every pushed tree for
+  credential-shaped content (real-valued password/SSID assignments, private-key blocks,
+  GitHub token shapes) and refuses the push on a hit. Docs naming these variables are fine;
+  only values match. Install per clone: `sh tools/install-hooks.sh`.
+- History audited clean 2026-12-30 (no creds ever committed).
+
 ## Phase status
 - [x] P0 host prep (groups, v4l-utils, camera focus lock, SD card, research)
 - [x] P1 container up (inkyframe-dev + inkyframe-ssh, herdr server, device passthrough)

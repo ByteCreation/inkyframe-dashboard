@@ -2,7 +2,12 @@ docker/bin/
 captures/
 metrics/
 herdr/
-ssh/host-keys/
+# --- secrets guardrail (remote is PUBLIC) ---
+ssh/
+secrets.py
+*.pem
+*.key
+.env*
 __pycache__/
 *.pyc
 .venv/
