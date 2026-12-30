@@ -1,0 +1,8 @@
+{
+  "left": 570,
+  "top": 148,
+  "right": 1526,
+  "bottom": 718,
+  "note": "Inky Frame 7.3 active area in 1920x1080 capture.sh coordinates; measured 2026-12-30 from captures/live-dashboard-8.png with a 25px grid (aspect 956x570 ~= 800/480). Recalibrate if camera/panel moves.",
+  "source_capture": "captures/live-dashboard-8.png"
+}

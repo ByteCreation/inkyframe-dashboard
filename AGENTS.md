@@ -16,7 +16,9 @@ webcam pointed at the panel. Full state: `README.md` (phases) + `docker/README.m
   service) + `inkyframe-ssh` sidecar (laptop `herdr --remote inkyframe-dev`).
 - `tools/capture.sh` — camera capture with **locked focus** (focus_absolute=40, AF off;
   re-applied every capture) and 180° orientation (`vflip,hflip`). `tools/frame-diag.py` —
-  board network diagnostic (run in the post-boot awake window).
+  board network diagnostic (run in the post-boot awake window). `tools/verify.py` —
+  P5 vision verifier: calibrated panel crop (`tools/panel-crop.json`) + ground-truth
+  diff (content NCC + nonce/clock block) vs `:8090/latest.jpg`; exit 0 PASS / 1 FAIL.
 
 ## Hardware ground truth
 
