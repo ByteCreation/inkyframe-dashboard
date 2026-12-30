@@ -17,8 +17,8 @@
       "models": {
         "qwen4-35b-a3b-strata": {
           "modelID": "qwen4-35b-a3b-strata",
-          "name": "Qwen4-35B-A3B · 262K · Strata · fastest",
-          "description": "Qwen4-35B-A3B Unsloth UD-IQ4_XS GGUF route via Strata q4-lite. One instance per GPU on the host, --parallel 2 per slot, MTP on, int8 KV, context 262144. Tool-calling, thinking, vision. batoubot default boot model.",
+          "name": "Qwen4-35B-A3B · 512K · Strata · fastest",
+          "description": "Qwen4-35B-A3B Unsloth UD-IQ4_XS GGUF route via Strata q4-lite. One instance per GPU on the host, --parallel 2 per slot, MTP on, int8 KV, context 524288 (512K). Tool-calling, thinking, vision. batoubot default boot model.",
           "family": "qwen",
           "releaseDate": "2026-12-09",
           "capabilities": {
@@ -29,8 +29,8 @@
             "output": ["text"]
           },
           "limit": {
-            "context": 262144,
-            "input": 262144,
+            "context": 524288,
+            "input": 524288,
             "output": 32768
           },
           "variants": [
