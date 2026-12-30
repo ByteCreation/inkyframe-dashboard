@@ -27,7 +27,7 @@ at the display so the dev agent can verify every render without a human.
 - [x] P0 host prep (groups, v4l-utils, camera focus lock, SD card, research)
 - [x] P1 container up (inkyframe-dev + inkyframe-ssh, herdr server, device passthrough)
 - [x] P2 laptop herdr attach (ssh chain + shared-socket mechanism verified; user TUI test pending)
-- [ ] P3 renderer v1 (coder subagent in flight)
-- [x] P4 frame client first light (waiting-screen proof; live dashboard awaits P3)
+- [x] P3 renderer v1 (800×480 GPU-first layout, 68KB non-progressive JPEG + nonce)
+- [x] P4 frame client first light (waiting-screen proof; live dashboard awaits board WiFi creds)
 - [ ] P5 vision verifier loop
 - [ ] P6 docs + tuning
