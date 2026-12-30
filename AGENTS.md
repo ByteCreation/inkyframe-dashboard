@@ -86,13 +86,17 @@ The panel dashboard becomes a btop-style ASCII TUI (800×480, 7-colour ACeP) sho
 - **Other btop parts** if space allows: per-core bars, disk, net, top procs, uptime.
 - Visual target: ASCII box-drawing, section headers, status colours — beautiful TUI.
 
-## Current state (2026-12-30, later)
+## Current state (2026-12-30, latest)
 
-P0–P4 done. **WiFi dropped per owner** (board docked to dev machine): frame client and
-dashboard now speak a USB serial handshake (PING/NEW/GET + hex JPEG), pty fake-board
-test green end to end; serial link self-heals across power cycles. P5 vision verifier
-built + bootstrap-tested (pos/neg), live-glass run pending. Board firmware HUNG (dead
-REPL, zero serial output through a full awake window) — owner power-cycle pending.
-After re-enumeration: deploy new client (`sh frame/deploy.sh`), verify via capture +
-`tools/verify.py`, then refresh-cadence tuning on real glass. Code + plan review runs
-through the reviewer session over the OpenCode API (see orchestrator brief for IDs).
+P0–P4 done; **WiFi dropped per owner** (board docked via USB): frame client + dashboard
+speak a USB serial handshake (PING/NEW/GET + hex JPEG), pty test green, link self-heals
+across replugs/power cycles (review P0-A..D fixed + re-reviewed). **Dashboard v2**
+(btop TUI + AGENTS panel + 5-min windows) built and reviewer-approved through ba05327
+— code side complete. P5 verifier ready; live-glass run pending.
+
+Blocked on host-side steps (owner): (1) `docker compose up -d --force-recreate` for the
+/host/dev serial passthrough; (2) install `tools/host-agents.sh` on batoubot (bridge).
+Then pre-deploy checklist: real-board replug EOF test, reboot-with-image restore test,
+`sh frame/deploy.sh` + first live verify with `tools/verify.py --save-diff`, then
+refresh-cadence tuning on real glass. Code + plan review runs through the reviewer
+session over the OpenCode API (IDs in the orchestrator brief).
