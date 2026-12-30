@@ -212,7 +212,9 @@ def _serial_reader():
             h = line[4:].decode(errors="replace").strip()
             with _state_lock:
                 st = _state
-            if st is None:
+            # skip when the board is already up to date (per-cycle sync GET);
+            # "-" means "send whatever is current" (fresh board).
+            if st is None or (h and h != "-" and h == st["hash"]):
                 continue
             jpeg = st["jpeg"]
             _serial_write("INKY %d %s\n" % (len(jpeg), st["hash"]))

@@ -153,15 +153,23 @@ def update():
                 h = line[4:].decode().strip()
                 if h and h != _read_hash():
                     new_hash = h
-        if new_hash is None:
-            return
-
-        sys.stdout.write("GET %s\n" % new_hash)
+        # Per-cycle sync: announce the hash we want (the NEW one if seen,
+        # else our local hash, else "-"). The server streams the current JPEG
+        # on mismatch even if NEW was missed (fresh boot / lost hash file).
+        want = new_hash or (_read_hash() or "-")
+        sys.stdout.write("GET %s\n" % want)
         sys.stdout.flush()
-        # server replies with "INKY <nbytes> <md5>\n" + "<hex>\n"
-        hdr, ok = _readline(time.time() + STREAM_TIMEOUT)
-        if not ok or not hdr.startswith(b"INKY "):
-            raise OSError("no INKY header")
+        # server replies "INKY <nbytes> <md5>\n" + "<hex>\n", or stays silent
+        # (we are up to date). PING lines may interleave; wait briefly for
+        # the header, skip anything else, and return cleanly when silent.
+        hdr = None
+        t_end = time.time() + 6
+        while time.time() < t_end and hdr is None:
+            line, ok = _readline(t_end)
+            if ok and line.startswith(b"INKY "):
+                hdr = line
+        if hdr is None:
+            return
         parts = hdr.split(b" ")
         if len(parts) < 3:
             raise OSError("bad INKY header")
