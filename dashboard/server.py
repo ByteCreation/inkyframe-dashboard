@@ -145,22 +145,35 @@ class Handler(BaseHTTPRequestHandler):
 # --------------------------------------------------------------------------
 # USB serial link (frame transport). See frame/dashboard.py for the protocol.
 # --------------------------------------------------------------------------
-SERIAL_PORT = os.environ.get("INKYFRAME_SERIAL", "/dev/ttyACM0")
 _serial_fd = None
+_serial_port = None
 _serial_lock = threading.Lock()
 _last_notified = None
 
+# Probe order: explicit env override, then the ro-mounted host /dev (survives
+# replugs — the Pico CDC takes a new ttyACM minor each time), then the
+# container-local nodes. Stale binds ENXIO and are skipped by the open test.
+_SERIAL_CANDIDATES = (
+    ([os.environ["INKYFRAME_SERIAL"]] if os.environ.get("INKYFRAME_SERIAL") else [])
+    + ["/host/dev/ttyACM%d" % i for i in range(4)]
+    + ["/dev/ttyACM%d" % i for i in range(4)]
+)
+
 
 def _serial_open():
-    global _serial_fd
+    global _serial_fd, _serial_port
     if _serial_fd is not None:
         return True
-    try:
-        _serial_fd = os.open(SERIAL_PORT, os.O_RDWR | os.O_NOCTTY)
-        print("[serial] link up on %s" % SERIAL_PORT, flush=True)
+    for cand in _SERIAL_CANDIDATES:
+        try:
+            fd = os.open(cand, os.O_RDWR | os.O_NOCTTY)
+        except OSError:
+            continue
+        _serial_fd = fd
+        _serial_port = cand
+        print("[serial] link up on %s" % cand, flush=True)
         return True
-    except OSError:
-        return False          # silent: retried by the tick thread (board may
+    return False              # silent: retried by the tick thread (board may
                               # be absent or mid power-cycle)
 
 

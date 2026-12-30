@@ -56,6 +56,11 @@ webcam pointed at the panel. Full state: `README.md` (phases) + `docker/README.m
 
 - **mpremote stalls while the board sleeps** (5-min cycles; REPL input buffered during
   `time.sleep`). Deploy right after boot/reset, or expect the stall to clear on wake.
+- **ttyACM minor flips on every board replug** (Pico CDC takes a new minor). Never pin
+  container `devices:` to a fixed ttyACM node — compose mounts host /dev at /host/dev
+  with a `c 166:*` cgroup rule; server + deploy.sh probe candidates. Compose changes
+  need `docker compose up -d --force-recreate` on the host (opencode sessions survive
+  via the mounted state volume).
 - Board USB is CDC-only; if the REPL stops answering entirely, the board needs a physical
   power cycle (owner bench task) — no software recovery exists.
 - `/opt/venv` is first on PATH and root-owned: install python deps there as root at build.

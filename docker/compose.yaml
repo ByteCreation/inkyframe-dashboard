@@ -22,11 +22,16 @@ services:
     ports:
       - "192.168.0.23:8090:8090"
       - "192.168.0.23:2225:2222"
-    # Hardware passthrough: frame USB serial (mpremote flashing) + webcam
-    # (vision loop). Container user needs GID 20/44 — see Dockerfile.
+    # Hardware passthrough: webcam (vision loop). Container user needs GID 44
+    # — see Dockerfile. Frame USB serial is NOT pinned here: the Pico CDC
+    # re-enumerates with a new ttyACM minor on every replug, so a fixed
+    # devices: bind goes stale (observed 2026-12-30: board moved ACM0->ACM1).
+    # Instead: host /dev mounted ro at /host/dev + a cgroup rule allowing any
+    # ttyACM minor; the server and deploy.sh probe candidates and self-heal.
     devices:
-      - /dev/ttyACM0:/dev/ttyACM0
       - /dev/video0:/dev/video0
+    device_cgroup_rules:
+      - 'c 166:* rmw'   # any ttyACM* minor (RP2040/RP2350 CDC)
     volumes:
       # The repo itself (rw) — code, git state, captures land here and survive
       # container recreation on /mnt/data.
@@ -36,6 +41,11 @@ services:
       # Host procfs/sysfs (read-only) for CPU/mem/disk/net metrics.
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
+      # Host /dev (rw — device nodes need O_RDWR, ro mounts EROFS) so the
+      # frame USB serial survives replugs: the live ttyACM minor is probed at
+      # runtime (see dashboard/server.py + frame/deploy.sh). Only those nodes
+      # are ever opened; dev holds GID 20 (dialout) for node permissions.
+      - /dev:/host/dev:rw
       # herdr state (unix socket + config) — SHARED with the ssh sidecar
       # (same host dir = same socket inode; downlink-ssh mechanism).
       - /mnt/data/inkyframe/herdr:/home/dev/.config/herdr
