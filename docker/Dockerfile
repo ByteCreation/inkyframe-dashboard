@@ -12,7 +12,7 @@ FROM debian:bookworm-slim
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git openssh-client curl ca-certificates unzip \
-      python3 python3-venv python3-pil python3-numpy \
+      python3 python3-venv \
       ffmpeg v4l-utils \
       procps iproute2 nano less jq \
     && rm -rf /var/lib/apt/lists/*
@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # mpremote (frame flashing over USB serial) in a venv — bookworm pip is
 # PEP 668 externally-managed. The renderer uses the apt python3 + PIL/numpy.
 RUN python3 -m venv /opt/venv \
- && /opt/venv/bin/pip install --no-cache-dir mpremote
+ && /opt/venv/bin/pip install --no-cache-dir mpremote pillow numpy
 
 # Non-root dev user (uid 1000 == host user, so bind-mounted files stay
 # writable). GID 20/44 mirror the host dialout/video groups so --device
@@ -32,6 +32,14 @@ RUN groupadd -g 20 dialout 2>/dev/null || true \
  && useradd -m -s /bin/bash -u 1000 dev \
  && usermod -aG dialout,video dev \
  && sed -i 's|^dev:!|dev:*|' /etc/shadow
+
+# Login shells (/etc/profile) reset PATH — put opencode + venv back on it
+# (downlink-dev ships the equivalent /etc/profile.d entry; without it
+# `bash -lc` loses opencode and herdr panes fail with "exec: opencode: not found").
+# Must run as root (before USER dev): /etc/profile.d is root-owned. The $PATH
+# stays literal and expands at login, not build time.
+RUN printf '%s\n' 'export PATH="/opt/venv/bin:/home/dev/.opencode/bin:$PATH"' > /etc/profile.d/inkyframe.sh \
+ && chmod 0644 /etc/profile.d/inkyframe.sh
 
 ENV PATH="/opt/venv/bin:${PATH}"
 

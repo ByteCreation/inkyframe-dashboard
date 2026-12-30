@@ -1,6 +1,8 @@
 docker/bin/
 captures/
 metrics/
+herdr/
+ssh/host-keys/
 __pycache__/
 *.pyc
 .venv/
