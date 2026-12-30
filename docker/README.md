@@ -38,6 +38,7 @@ scans pushed trees and blocks credential-shaped content (install: `sh tools/inst
 Rules + audit note: `../README.md` § "Public repo — secrets rules".
 
 ## GitHub
-Public repo push pending: deploy keypair lives at `/mnt/data/github-keys/inkyframe/`
-(pub key to be added as a **write** deploy key on the new repo). Remote wired
-once the repo exists.
+Live: **github.com/ByteCreation/inkyframe-dashboard** (public). Push auth = deploy key
+at `/mnt/data/github-keys/inkyframe/` (write access, added by owner 2026-12-30; first
+push `4c290ee`). Repo-local `core.sshCommand` points at that key. The pre-push hook
+(§ Secrets) guards every push.

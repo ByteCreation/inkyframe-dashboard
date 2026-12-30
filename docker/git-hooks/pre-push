@@ -8,7 +8,10 @@
 # match. secrets.py.example-style empty placeholders do NOT match.
 set -eu
 
-PATTERNS='WIFI_PASSWORD[[:space:]]*=[[:space:]]*'"'"'?"[^'"'"']"'"'"'{6,}|WIFI_SSID[[:space:]]*=[[:space:]]*'"'"'?"[^'"'"']"'"'"'{4,}|password[[:space:]]*=[[:space:]]*'"'"'?"[^'"'"']"'"'"'{6,}|BEGIN [A-Z ]*PRIVATE KEY|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}'
+# Value-shaped matches only (docs naming these variables never match; empty
+# placeholders never match). No quote characters in the pattern — quoting hell
+# in sh made the first version silently match nothing.
+PATTERNS='WIFI_PASSWORD[[:space:]]*=[[:space:]]*[^[:space:]]{6,}|WIFI_SSID[[:space:]]*=[[:space:]]*[^[:space:]]{4,}|password[[:space:]]*=[[:space:]]*[^[:space:]]{6,}|BEGIN [A-Z ]*PRIVATE KEY|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}'
 
 blocked=0
 while read -r local_ref local_oid _protocol _remote_ref _remote_oid; do

@@ -124,9 +124,28 @@ def _draw_waiting():
     graphics.update()
 
 
+def _ensure_ip(wait_s=25):
+    """Wait for a DHCP lease: association alone isn't routable. The first
+    post-boot cycle raced DHCP and died EHOSTUNREACH, then idled 5 min."""
+    try:
+        import network
+        w = network.WLAN(network.STA_IF)
+        for _ in range(wait_s):
+            if w.ifconfig()[0] != "0.0.0.0":
+                return True
+            time.sleep(1)
+    except Exception:
+        pass
+    return False
+
+
 def update():
     global _staged, _fail_count
     gc.collect()
+    if not _ensure_ip():
+        _fail_count += 1
+        print("dashboard: no dhcp lease yet — retrying next cycle")
+        return
     try:
         sock = urequest.urlopen(SERVER + "/state.json")
         body = sock.read(512)
