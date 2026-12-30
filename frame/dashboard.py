@@ -1,22 +1,32 @@
-# Inky Frame 7.3" thin client — btop dashboard display.
+# Inky Frame 7.3" thin client — btop dashboard display over USB serial.
 #
 # Pimoroni launcher contract (see /main.py on the board): the launcher injects
 # `graphics`, `WIDTH`, `HEIGHT` and calls update() then draw() every
 # UPDATE_INTERVAL minutes. Boot into this app with state.json
 # {"run": "dashboard"}; hold A+E + Reset returns to the stock launcher.
 #
-# Per cycle:
-#   update(): poll SERVER/state.json; ONLY when the hash changed, stream
-#             SERVER/latest.jpg to a staging file in 1KB chunks (RAM-tight —
-#             same pattern as the stock xkcd example). On failure keep the
-#             last good image; never crash the loop.
-#   draw():   jpegdec straight into the PSRAM framebuffer, then update().
+# Transport: USB CDC serial (the same wire the REPL lives on), NOT WiFi — the
+# board is permanently docked to the dev machine and WiFi was flaky at -75dBm.
+# Protocol (server side: dashboard/push.py):
+#   server -> board: "PING\n" ~1Hz (keeps the bounded drain below moving),
+#                    "NEW <md5>\n" when the render hash changes
+#   board  -> server: "GET <md5>\n" when NEW differs from the local hash
+#   server -> board: "INKY <nbytes> <md5>\n" + "<hex>\n" (JPEG as hex)
+# The server streams only after GET, so the board's RX buffer never overflows;
+# PING/NEW lines are tiny and persist in the firmware RX buffer until read.
+# JPEG travels hex-encoded (~2x bytes, ~12s at 115200) because MicroPython
+# sys.stdin is a text stream — raw binary would risk UTF-8 mangling.
 #
-# Staging: /sd/dash.jpg when an SD card is present, else /dash.jpg on the
-# internal user FS (~240KB free; JPEG target <=80KB, single generation).
-# The hash persists across machine.reset() cycles in /dash-hash.txt.
+# Per cycle (UPDATE_INTERVAL = 1 min):
+#   update(): drain serial for a bounded window; on a changed NEW, GET +
+#             receive the hex JPEG to /dash.jpg (or /sd/dash.jpg with a
+#             card), persist the hash in /dash-hash.txt, set the dirty flag.
+#             Never crash the loop.
+#   draw():   ONLY when dirty (refresh-on-change, ghosting control): jpegdec
+#             into the PSRAM framebuffer + update(). Nightly 03:00 taupe clear.
 
 import gc
+import sys
 import time
 
 try:
@@ -27,12 +37,14 @@ try:
 except ImportError:
     HAVE_SD = False
 
-from urllib import urequest
+from ubinascii import unhexlify
 
-SERVER = "http://192.168.0.23:8090"
-UPDATE_INTERVAL = 5          # minutes; the hash gate makes this a floor, not a cost
 HASH_FILE = "/dash-hash.txt"
-CHUNK = 1024
+DRAIN_WINDOW = 5        # seconds of serial draining per update() call
+STREAM_TIMEOUT = 45     # seconds to receive a full hex JPEG once streaming
+TAUPE_PEN = 6           # ACeP taupe; verify on glass (7th pen)
+
+UPDATE_INTERVAL = 1     # minutes; the hash gate makes this a floor, not a cost
 
 # injected by the launcher (main.py)
 graphics = None
@@ -40,7 +52,9 @@ WIDTH = None
 HEIGHT = None
 
 _sd_mounted = False
-_staged = None               # path of the currently-displayed image
+_staged = None          # path of the currently-displayed image
+_dirty = False
+_cleared_day = None
 _fail_count = 0
 
 
@@ -72,34 +86,30 @@ def _write_hash(h):
         f.write(h)
 
 
-def _extract_hash(body):
-    """Minimal JSON scrape: value of the first "hash" key (hex, no quotes inside)."""
-    i = body.find(b'"hash"')
-    if i < 0:
-        return None
-    i = body.find(b':', i)
-    if i < 0:
-        return None
-    i = body.find(b'"', i)
-    if i < 0:
-        return None
-    j = body.find(b'"', i + 1)
-    if j < 0:
-        return None
-    return body[i + 1:j].decode()
+def _readline(deadline):
+    """Blocking-with-deadline readline on stdin. Returns (bytes, ok).
+
+    PING (~1Hz) guarantees bytes arrive, so read(1) never hangs past the
+    deadline; read(1)-per-char is the portable MicroPython floor.
+    """
+    line = bytearray()
+    while time.time() < deadline:
+        c = sys.stdin.read(1)
+        if c is None or c == "":
+            continue
+        if c == "\n":
+            return bytes(line), True
+        if c != "\r":
+            line += c.encode()
+    return None, False
 
 
-def _fetch(path, dest):
-    """Stream a URL to `dest` in CHUNK pieces (xkcd-example pattern, partial-safe)."""
-    sock = urequest.urlopen(path)
-    with open(dest, "wb") as f:
-        buf = bytearray(CHUNK)
-        while True:
-            n = sock.readinto(buf)
-            if n == 0:
-                break
-            f.write(buf[:n])
-    sock.close()
+def _md5(data):
+    try:
+        from uhashlib import md5
+        return md5(data).digest().hex()
+    except (ImportError, ValueError):
+        return None
 
 
 def _warn_led(on):
@@ -124,53 +134,81 @@ def _draw_waiting():
     graphics.update()
 
 
-def _ensure_ip(wait_s=25):
-    """Wait for a DHCP lease: association alone isn't routable. The first
-    post-boot cycle raced DHCP and died EHOSTUNREACH, then idled 5 min."""
-    try:
-        import network
-        w = network.WLAN(network.STA_IF)
-        for _ in range(wait_s):
-            if w.ifconfig()[0] != "0.0.0.0":
-                return True
-            time.sleep(1)
-    except Exception:
-        pass
-    return False
-
-
 def update():
-    global _staged, _fail_count
+    """Drain the serial handshake; fetch a new JPEG when the server offers one."""
+    global _staged, _dirty, _fail_count
     gc.collect()
-    if not _ensure_ip():
-        _fail_count += 1
-        print("dashboard: no dhcp lease yet — retrying next cycle")
-        return
     try:
-        sock = urequest.urlopen(SERVER + "/state.json")
-        body = sock.read(512)
-        sock.close()
-        h = _extract_hash(body)
-        if h is None:
-            raise OSError("no hash in state.json")
-        if h == _read_hash():
-            _fail_count = 0            # content unchanged: no refresh needed
+        lines = []
+        deadline = time.time() + DRAIN_WINDOW
+        while time.time() < deadline:
+            line, ok = _readline(deadline)
+            if not ok:
+                break
+            lines.append(line)
+
+        new_hash = None
+        for line in lines:
+            if line.startswith(b"NEW "):
+                h = line[4:].decode().strip()
+                if h and h != _read_hash():
+                    new_hash = h
+        if new_hash is None:
             return
+
+        sys.stdout.write("GET %s\n" % new_hash)
+        sys.stdout.flush()
+        # server replies with "INKY <nbytes> <md5>\n" + "<hex>\n"
+        hdr, ok = _readline(time.time() + STREAM_TIMEOUT)
+        if not ok or not hdr.startswith(b"INKY "):
+            raise OSError("no INKY header")
+        parts = hdr.split(b" ")
+        if len(parts) < 3:
+            raise OSError("bad INKY header")
+        n = int(parts[1])
+        want_md5 = parts[2].decode()
+        hexline, ok = _readline(time.time() + STREAM_TIMEOUT)
+        if not ok:
+            raise OSError("no hex payload")
+        data = unhexlify(hexline)
+        if len(data) != n:
+            raise OSError("short stream %d/%d" % (len(data), n))
+        got = _md5(data)
+        if want_md5 and got and got != want_md5:
+            raise OSError("md5 mismatch")
         dest = _stage_path()
-        _fetch(SERVER + "/latest.jpg", dest)
-        _write_hash(h)
+        with open(dest, "wb") as f:
+            f.write(data)
+        # persist the DATA's md5 (header), not the NEW hash: the server may
+        # have re-rendered between NEW and GET — storing want_md5 keeps the
+        # hash gate honest.
+        _write_hash(want_md5)
         _staged = dest
+        _dirty = True
         _fail_count = 0
+        _warn_led(False)
     except OSError as e:
         _fail_count += 1
-        print("dashboard: fetch failed (%s) — keeping last good image" % e)
+        print("dashboard: serial fetch failed (%s) — keeping last good image" % e)
         if _fail_count >= 3:
             _warn_led(True)
 
 
 def draw():
+    """Panel update ONLY when a new image arrived (refresh-on-change)."""
+    global _dirty, _cleared_day
     if _staged is None:
-        _draw_waiting()               # nothing fetched yet
+        _draw_waiting()
+        return
+    lt = time.localtime()
+    if lt.tm_hour == 3 and _cleared_day != lt.tm_yday:
+        # nightly taupe clear (ghosting control); forces one extra refresh
+        graphics.set_pen(TAUPE_PEN)
+        graphics.clear()
+        graphics.update()
+        _cleared_day = lt.tm_yday
+        return
+    if not _dirty:
         return
     import jpegdec
     gc.collect()
@@ -180,4 +218,4 @@ def draw():
     jpeg.open_file(_staged)
     jpeg.decode()
     graphics.update()
-    _warn_led(False)
+    _dirty = False

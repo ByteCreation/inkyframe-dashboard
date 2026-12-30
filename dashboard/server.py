@@ -10,9 +10,17 @@ A background thread re-renders every REFRESH_INTERVAL seconds (env, default
 300). Before the first real render completes, requests are served a
 placeholder render (empty metrics, nonce 'BOOT').
 
+USB serial link (frame transport, replaces WiFi): while /dev/ttyACM0 exists
+(env INKYFRAME_SERIAL overrides), two daemon threads speak the handshake from
+frame/dashboard.py — "PING" every 2s keeps the board's bounded drain moving,
+"NEW <md5>" on render change, and the JPEG (hex-encoded, text-safe stdin on
+the board) is streamed after the board's "GET <md5>". No board attached ->
+the link idles silently.
+
 Run: python3 dashboard/server.py   (listens on :8090, env PORT overrides)
 """
 
+import binascii
 import hashlib
 import io
 import os
@@ -134,12 +142,91 @@ class Handler(BaseHTTPRequestHandler):
         print("[http] %s %s" % (self.address_string(), fmt % args), flush=True)
 
 
+# --------------------------------------------------------------------------
+# USB serial link (frame transport). See frame/dashboard.py for the protocol.
+# --------------------------------------------------------------------------
+SERIAL_PORT = os.environ.get("INKYFRAME_SERIAL", "/dev/ttyACM0")
+_serial_fd = None
+_serial_lock = threading.Lock()
+_last_notified = None
+
+
+def _serial_open():
+    global _serial_fd
+    try:
+        _serial_fd = os.open(SERIAL_PORT, os.O_RDWR | os.O_NOCTTY)
+        print("[serial] link up on %s" % SERIAL_PORT, flush=True)
+        return True
+    except OSError as exc:
+        print("[serial] %s unavailable (%s) — link idle" % (SERIAL_PORT, exc),
+              flush=True)
+        return False
+
+
+def _serial_write(data):
+    if _serial_fd is None:
+        return
+    buf = data if isinstance(data, bytes) else data.encode()
+    try:
+        with _serial_lock:
+            while buf:
+                n = os.write(_serial_fd, buf)
+                buf = buf[n:]
+    except OSError:
+        pass
+
+
+def _serial_reader():
+    """Read board lines; answer GET <md5> with the current JPEG (hex line)."""
+    buf = b""
+    while True:
+        try:
+            chunk = os.read(_serial_fd, 256)
+        except OSError:
+            return
+        if not chunk:
+            continue
+        buf += chunk
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            line = line.strip()
+            if not line.startswith(b"GET "):
+                continue
+            h = line[4:].decode(errors="replace").strip()
+            with _state_lock:
+                st = _state
+            if st is None:
+                continue
+            jpeg = st["jpeg"]
+            _serial_write("INKY %d %s\n" % (len(jpeg), st["hash"]))
+            _serial_write(binascii.hexlify(jpeg) + b"\n")
+            print("[serial] streamed %d bytes (GET %s)" % (len(jpeg), h),
+                  flush=True)
+
+
+def _serial_tick():
+    """PING heartbeat + NEW on render change."""
+    global _last_notified
+    while True:
+        _serial_write("PING\n")
+        with _state_lock:
+            st = _state
+        if st is not None and st["hash"] != _last_notified:
+            _last_notified = st["hash"]
+            _serial_write("NEW %s\n" % st["hash"])
+            print("[serial] NEW %s" % st["hash"], flush=True)
+        time.sleep(2)
+
+
 def main():
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("[dashboard] listening on port %d (refresh every %.0fs)"
           % (PORT, REFRESH_INTERVAL), flush=True)
     t = threading.Thread(target=render_loop, daemon=True)
     t.start()
+    if _serial_open():
+        threading.Thread(target=_serial_reader, daemon=True).start()
+        threading.Thread(target=_serial_tick, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

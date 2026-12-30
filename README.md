@@ -9,7 +9,7 @@ at the display so the dev agent can verify every render without a human.
 |---|---|
 | `docker/` | inkyframe-dev container (herdr + opencode dev env) + ssh sidecar, mirroring downlink-dev; also hosts the dashboard HTTP service (:8090) |
 | `dashboard/` | renderer (P3): host metrics → 800×480 palette-dithered JPEG + nonce block; HTTP `/state.json`, `/latest.jpg` |
-| `frame/` | MicroPython thin client for the board (P4): poll → fetch JPEG → `jpegdec` → `update()`; deploys via mpremote over /dev/ttyACM0 |
+| `frame/` | MicroPython thin client for the board (P4): USB serial transport (PING/NEW/GET + hex JPEG handshake with the dashboard service), refresh-on-change + nightly taupe clear; deploys via mpremote over /dev/ttyACM0 |
 | `tools/capture.sh` | vision capture with locked camera focus (focus_absolute=40, AF off) |
 | `captures/`, `metrics/` | run artifacts (gitignored) |
 
@@ -41,6 +41,7 @@ The remote (`github.com/ByteCreation/inkyframe-dashboard`) is **public**. Hard r
 - [x] P1 container up (inkyframe-dev + inkyframe-ssh, herdr server, device passthrough)
 - [x] P2 laptop herdr attach (ssh chain + shared-socket mechanism verified; user TUI test pending)
 - [x] P3 renderer v1 (800×480 GPU-first layout, 68KB non-progressive JPEG + nonce)
-- [x] P4 frame client first light (waiting-screen proof; live dashboard awaits board WiFi creds)
+- [x] P4 frame client first light (waiting-screen proof). 2026-12-30: WiFi dropped
+  per owner (board docked via USB); client switched to USB serial transport.
 - [ ] P5 vision verifier loop
 - [ ] P6 docs + tuning

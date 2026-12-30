@@ -10,8 +10,11 @@ webcam pointed at the panel. Full state: `README.md` (phases) + `docker/README.m
   `/health`). 800×480, 7-colour ACeP dithered, non-progressive JPEG ≤80KB, nonce block
   top-right (vision verifier's freshness token). GPU-first layout per owner.
 - `frame/dashboard.py` — MicroPython thin client on the board (Pimoroni app contract:
-  `update()`/`draw()`/`UPDATE_INTERVAL`=5 min). Poll hash → fetch → `jpegdec` →
-  `update()`. Deploy: `sh frame/deploy.sh` (mpremote over /dev/ttyACM0).
+  `update()`/`draw()`/`UPDATE_INTERVAL`=1 min). **USB serial transport** (owner
+  directive 2026-12-30: board docked to dev machine, WiFi dropped): handshake
+  PING/NEW/GET + hex JPEG with the dashboard service (`dashboard/server.py`
+  serial-link threads), refresh-on-change + nightly 03:00 taupe clear. Deploy:
+  `sh frame/deploy.sh` (mpremote over /dev/ttyACM0).
 - `docker/` — `inkyframe-dev` (this container: herdr server + opencode + dashboard
   service) + `inkyframe-ssh` sidecar (laptop `herdr --remote inkyframe-dev`).
 - `tools/capture.sh` — camera capture with **locked focus** (focus_absolute=40, AF off;
@@ -27,6 +30,7 @@ webcam pointed at the panel. Full state: `README.md` (phases) + `docker/README.m
 - Pico 2 W / RP2350: 520KB SRAM, 4MB flash (2MB user FS), 8MB PSRAM = framebuffer only.
 - MicroPython (Pimoroni build); USB = **CDC serial only** → deploy via mpremote, not USB copy.
 - Board WiFi creds live in the board's `/secrets.py` — **never** in this repo.
+  (Moot since the USB-transport switch 2026-12-30; the client no longer uses WiFi.)
 
 ## Verification loop (how you see the panel)
 
