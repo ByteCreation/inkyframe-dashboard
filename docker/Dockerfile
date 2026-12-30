@@ -53,6 +53,12 @@ ENV PATH="/opt/venv/bin:${PATH}"
 USER dev
 WORKDIR /home/dev
 
+# Pre-create dirs that runtime bind-mounts will overlay. If they DON'T exist
+# in the image, docker creates the mount parents ROOT-owned and the dev user
+# then gets EACCES on opencode's log dirs (observed 2026-12-30).
+RUN mkdir -p .local/state/opencode .local/share/opencode/log .ssh \
+ && chmod 700 .ssh
+
 # herdr — terminal workspace tool. Bootstrap binary from the host install
 # (docker/prepare-build.sh); executable bit is preserved by COPY.
 COPY --chown=dev:dev bin/herdr /usr/local/bin/herdr
