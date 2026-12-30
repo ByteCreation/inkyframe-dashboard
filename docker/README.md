@@ -1,8 +1,10 @@
 # inkyframe-dev — docker setup
 
-Mirrors the downlink-dev pattern: main dev container (herdr server + opencode +
-dashboard service) + sshd sidecar sharing the herdr socket dir. See `../README.md`
-for the project itself.
+Single dev container (herdr server + opencode + dashboard service + in-container
+sshd). The original downlink-style sshd sidecar was removed 2026-12-30: it
+stranded `ssh inkyframe-dev` users in an alpine shell with no opencode, and the
+owner directive is that dev happens in this container. See `../README.md` and
+`../AGENTS.md` for the project itself.
 
 ## One-time host prep
 1. `./prepare-build.sh` — fetches the herdr bootstrap binary into `bin/`
@@ -20,13 +22,15 @@ Host inkyframe-dev
   User dev
   IdentityFile <the laptop batoubot key>
 ```
-then `herdr --remote inkyframe-dev` (client >= 0.9.5).
+`ssh inkyframe-dev` = dev shell in the main container; `herdr --remote inkyframe-dev`
+(client >= 0.9.5) attaches to the container's herdr server over the same path.
+(If a stale known_hosts entry from the removed sidecar exists: `ssh-keygen -R "[192.168.0.23]:2225"`.)
 
 ## Ports / devices
 | Resource | Value |
 |---|---|
 | Dashboard HTTP | 192.168.0.23:8090 (Inky Frame thin client fetches here) |
-| ssh sidecar | 192.168.0.23:2225 → 2222 (herdr remote attach) |
+| ssh (in-container) | 192.168.0.23:2225 → 2222 (dev shell + herdr remote attach) |
 | Frame serial | /dev/ttyACM0 passthrough (mpremote flashing) |
 | Webcam | /dev/video0 passthrough (C920 vision loop) |
 | Host metrics | /proc + /sys read-only mounts; metrics/ for GPU JSON drops |
