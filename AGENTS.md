@@ -1,0 +1,66 @@
+# AGENTS.md — inkyframe project (orientation for any agent working here)
+
+You are developing the **inkyframe** project: a server-rendered btop-style dashboard
+displayed on a Pimoroni **Inky Frame 7.3"** e-paper panel, verified autonomously through a
+webcam pointed at the panel. Full state: `README.md` (phases) + `docker/README.md`.
+
+## Architecture (thin client — panel physics demand it)
+
+- `dashboard/` — renderer + HTTP :8090 (`/state.json` hash-gate, `/latest.jpg`,
+  `/health`). 800×480, 7-colour ACeP dithered, non-progressive JPEG ≤80KB, nonce block
+  top-right (vision verifier's freshness token). GPU-first layout per owner.
+- `frame/dashboard.py` — MicroPython thin client on the board (Pimoroni app contract:
+  `update()`/`draw()`/`UPDATE_INTERVAL`=5 min). Poll hash → fetch → `jpegdec` →
+  `update()`. Deploy: `sh frame/deploy.sh` (mpremote over /dev/ttyACM0).
+- `docker/` — `inkyframe-dev` (this container: herdr server + opencode + dashboard
+  service) + `inkyframe-ssh` sidecar (laptop `herdr --remote inkyframe-dev`).
+- `tools/capture.sh` — camera capture with **locked focus** (focus_absolute=40, AF off;
+  re-applied every capture) and 180° orientation (`vflip,hflip`). `tools/frame-diag.py` —
+  board network diagnostic (run in the post-boot awake window).
+
+## Hardware ground truth
+
+- Panel 800×480, 7-colour ACeP + taupe dither; **full-frame refresh 25–40 s, no partial
+  mode**; ghosting at frequent refresh → refresh-on-change + nightly taupe-clear.
+- Pico 2 W / RP2350: 520KB SRAM, 4MB flash (2MB user FS), 8MB PSRAM = framebuffer only.
+- MicroPython (Pimoroni build); USB = **CDC serial only** → deploy via mpremote, not USB copy.
+- Board WiFi creds live in the board's `/secrets.py` — **never** in this repo.
+
+## Verification loop (how you see the panel)
+
+1. Change renderer → restart dashboard service (container entrypoint supervises it).
+2. Deploy client if frame code changed; reset board.
+3. Wait for a refresh cycle (25–40 s panel update; 5 min cadence floor).
+4. `sh tools/capture.sh out.png` → read the PNG → compare against `curl :8090/latest.jpg`
+   (same bytes the frame shows); nonce block confirms freshness.
+5. Iterate. Camera = C920 on /dev/video0, focus locked, whole panel in frame.
+
+## Rules
+
+- **Public repo** (`ByteCreation/inkyframe-dashboard`): never commit secrets — board
+  `secrets.py`, WiFi creds, private keys, tokens. `ssh/`, `secrets.py`, `*.pem`, `*.key`,
+  `.env*` are gitignored; `docker/git-hooks/pre-push` blocks credential-shaped content
+  (install per clone: `sh tools/install-hooks.sh`). Deploy key mounted ro at
+  `/run/secrets/inkyframe-keys`.
+- Git: commit per coherent change; `git log --oneline` for history. Never commit
+  `captures/`, `metrics/`, `herdr/`, `docker/bin/`.
+- Committer identity is baked in the image (batoubot-adam).
+
+## Gotchas
+
+- **mpremote stalls while the board sleeps** (5-min cycles; REPL input buffered during
+  `time.sleep`). Deploy right after boot/reset, or expect the stall to clear on wake.
+- Board USB is CDC-only; if the REPL stops answering entirely, the board needs a physical
+  power cycle (owner bench task) — no software recovery exists.
+- `/opt/venv` is first on PATH and root-owned: install python deps there as root at build.
+- ffmpeg `transpose=2` misbehaved (8.0.1); use `vflip,hflip` for the 180° fix.
+- Dashboard service auto-starts only when `dashboard/server.py` exists (entrypoint guard).
+- First post-boot fetch races DHCP; client waits for a lease (`_ensure_ip`).
+
+## Current state (2026-12-30)
+
+Phases P0–P4 done; P5 vision verifier in progress; panel blocked on board power-cycle +
+WiFi diagnostic (EHOSTUNREACH with WiFi associated — lease/route/isolation unverified);
+renderer live and verified via :8090; GitHub pushed; herdr attach verified from laptop.
+Open tasks: P5 verifier (calibrated crop + ground-truth diff), board recovery + diag,
+refresh-cadence tuning on real glass. See README phase board.
