@@ -22,7 +22,9 @@ set -eu
 OUT=${AGENTS_OUT:-}
 INTERVAL=${AGENTS_INTERVAL:-30}
 while true; do
-  python3 - "$OUT" <<'PYEOF'
+  # || echo: a transient python failure must not kill the daemon loop
+  # (set -eu would exit the shell); the panel degrades to "bridge stale".
+  python3 - "$OUT" <<'PYEOF' || echo "host-agents: iteration failed" >&2
 import json
 import os
 import re

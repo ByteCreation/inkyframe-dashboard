@@ -129,7 +129,7 @@ def _spark(draw, x, y, w, h, vals, color):
         bh = h * frac
         draw.rectangle([x + i * bw, y + h - bh, x + (i + 1) * bw - 1, y + h],
                        fill=color)
-    draw.rectangle([x, y, x + w, y + h], outline=BLACK, width=1)
+    draw.rectangle([x, y, x + w, y + h], outline=BLACK, width=2)
 
 
 def _bar(draw, x, y, w, h, frac, color=None):
@@ -221,8 +221,13 @@ def _draw_gpu(draw, m, idx, x0):
 def _draw_agents(draw, m):
     _box(draw, 8, 308, 792, 414, "AGENTS")
     agents = m.get("agents")
-    if not agents:
+    if agents is None:
         draw.text((16, 322), "agents: n/a (host bridge not writing agents.json)",
+                  font=_font(12), fill=BLACK)
+        return
+    if not agents:
+        # empty list = bridge alive with zero agents (review F3), not "missing"
+        draw.text((16, 322), "agents: none reported (bridge alive)",
                   font=_font(12), fill=BLACK)
         return
     # stale bridge -> don't show dead agents as active (review v2-2)
@@ -251,19 +256,21 @@ def _draw_agents(draw, m):
     if len(agents) > cap:
         more = "+%d more" % (len(agents) - cap)
         tw = draw.textlength(more, font=_font(12))
-        draw.text((784 - tw, y + 2), more, font=_font(12), fill=BLACK)
+        # y-2, not y+2: y+2 ink crosses the box bottom border (review F1)
+        draw.text((784 - tw, y - 2), more, font=_font(12), fill=BLACK)
 
 
 def _draw_sys(draw, m):
     _box(draw, 8, 420, 792, 474, "SYS")
     f = _font(12)
-    y = 428
+    # pitch 12 from y=426: last ink ~471 clears the 473 box border (F1)
+    y = 426
     lx = 16
     for d in (m.get("disk") or [])[:2]:
         _bar(draw, lx, y + 2, 120, 8, (d.get("pct") or 0) / 100.0)
         draw.text((lx + 126, y), "%s %s/%sG %s" % (d["mount"], d["used_gb"],
                   d["total_gb"], _fmt_pct(d.get("pct"))), font=f, fill=BLACK)
-        y += 14
+        y += 12
     net = m.get("net")
     if net and net.get("iface"):
         draw.text((lx, y), "net %s dn %s up %s KB/s" % (net["iface"],
@@ -272,10 +279,10 @@ def _draw_sys(draw, m):
         draw.text((lx, y), "net n/a", font=f, fill=BLACK)
     up = _fmt_uptime(m.get("uptime_s"))
     if up:
-        draw.text((lx, y + 14), "up " + up, font=f, fill=BLACK)
+        draw.text((lx, y + 12), "up " + up, font=f, fill=BLACK)
     rx0 = 420
     for i, p in enumerate((m.get("processes") or [])[:3]):
-        draw.text((rx0, 428 + i * 14), "%5.1f%% %s" % (p["cpu_pct"], p["name"]),
+        draw.text((rx0, 426 + i * 13), "%5.1f%% %s" % (p["cpu_pct"], p["name"]),
                   font=f, fill=BLACK)
 
 

@@ -356,8 +356,8 @@ def _uptime():
 # --------------------------------------------------------------------------
 # Sampler thread @HIST_INTERVAL keeps a 5-min ring so the renderer can show
 # trends over the refresh cadence, not just instants.
-HIST_INTERVAL = 15.0
-HIST_LEN = 20  # 20 * 15s = 5 min
+HIST_INTERVAL = 14.0  # +1s internal double-sample -> 15s period, 20 = 5 min
+HIST_LEN = 20
 
 _hist_keys = ("cpu", "mem", "gpu0_util", "gpu0_mem", "gpu1_util", "gpu1_mem")
 _hist = {k: deque(maxlen=HIST_LEN) for k in _hist_keys}
