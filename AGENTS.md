@@ -63,10 +63,13 @@ webcam pointed at the panel. Full state: `README.md` (phases) + `docker/README.m
 - Dashboard service auto-starts only when `dashboard/server.py` exists (entrypoint guard).
 - First post-boot fetch races DHCP; client waits for a lease (`_ensure_ip`).
 
-## Current state (2026-12-30)
+## Current state (2026-12-30, later)
 
-Phases P0–P4 done; P5 vision verifier in progress; panel blocked on board power-cycle +
-WiFi diagnostic (EHOSTUNREACH with WiFi associated — lease/route/isolation unverified);
-renderer live and verified via :8090; GitHub pushed; herdr attach verified from laptop.
-Open tasks: P5 verifier (calibrated crop + ground-truth diff), board recovery + diag,
-refresh-cadence tuning on real glass. See README phase board.
+P0–P4 done. **WiFi dropped per owner** (board docked to dev machine): frame client and
+dashboard now speak a USB serial handshake (PING/NEW/GET + hex JPEG), pty fake-board
+test green end to end; serial link self-heals across power cycles. P5 vision verifier
+built + bootstrap-tested (pos/neg), live-glass run pending. Board firmware HUNG (dead
+REPL, zero serial output through a full awake window) — owner power-cycle pending.
+After re-enumeration: deploy new client (`sh frame/deploy.sh`), verify via capture +
+`tools/verify.py`, then refresh-cadence tuning on real glass. Code + plan review runs
+through the reviewer session over the OpenCode API (see orchestrator brief for IDs).
