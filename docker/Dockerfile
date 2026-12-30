@@ -41,6 +41,13 @@ RUN groupadd -g 20 dialout 2>/dev/null || true \
 RUN printf '%s\n' 'export PATH="/opt/venv/bin:/home/dev/.opencode/bin:$PATH"' > /etc/profile.d/inkyframe.sh \
  && chmod 0644 /etc/profile.d/inkyframe.sh
 
+# Symlinks onto the default PATH so tools resolve in EVERY shell context
+# (non-interactive ssh commands get sshd's env, not ~/.bashrc). Root-owned
+# dir → must run before USER dev. Targets may not exist yet at build time;
+# ln -sf is fine with that (resolution happens at use).
+RUN ln -sf /home/dev/.opencode/bin/opencode /usr/local/bin/opencode \
+ && ln -sf /opt/venv/bin/mpremote /usr/local/bin/mpremote
+
 ENV PATH="/opt/venv/bin:${PATH}"
 
 USER dev
@@ -53,11 +60,6 @@ COPY --chown=dev:dev bin/herdr /usr/local/bin/herdr
 # In-container sshd front (laptop `ssh inkyframe-dev` = dev shell HERE, not a
 # sidecar; owner directive 2026-12-30). Config is key-only, port 2222.
 COPY sshd_config /etc/ssh/sshd_config
-
-# Symlinks onto the default PATH so tools resolve in EVERY shell context
-# (non-interactive ssh commands get sshd's env, not ~/.bashrc).
-RUN ln -sf /home/dev/.opencode/bin/opencode /usr/local/bin/opencode \
- && ln -sf /opt/venv/bin/mpremote /usr/local/bin/mpremote
 
 # opencode — current release line (host batoubot runs 2.7.x)
 RUN curl -fsSL https://opencode.ai/install | bash
