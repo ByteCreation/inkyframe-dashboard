@@ -17,6 +17,7 @@ import os
 import shutil
 import threading
 import time
+from collections import deque
 
 # --------------------------------------------------------------------------
 # Roots (TUNABLE via env)
@@ -351,6 +352,114 @@ def _uptime():
 
 
 # --------------------------------------------------------------------------
+# History (5-min windows for the v2 btop-style dashboard; dashboard v2 brief)
+# --------------------------------------------------------------------------
+# Sampler thread @HIST_INTERVAL keeps a 5-min ring so the renderer can show
+# trends over the refresh cadence, not just instants.
+HIST_INTERVAL = 15.0
+HIST_LEN = 20  # 20 * 15s = 5 min
+
+_hist_keys = ("cpu", "mem", "gpu0_util", "gpu0_mem", "gpu1_util", "gpu1_mem")
+_hist = {k: deque(maxlen=HIST_LEN) for k in _hist_keys}
+_hist_lock = threading.Lock()
+_hist_started = False
+
+
+def _hist_sample_once():
+    cpu1 = _cpu_snapshot()
+    time.sleep(SAMPLE_INTERVAL)
+    cpu2 = _cpu_snapshot()
+    cpu_pct = _cpu_pct(cpu1[0] if cpu1 else None, cpu2[0] if cpu2 else None)
+    mem = _mem()
+    g0, g1 = _gpu(0), _gpu(1)
+    with _hist_lock:
+        _hist["cpu"].append(cpu_pct)
+        _hist["mem"].append(mem["used_pct"] if mem else None)
+        _hist["gpu0_util"].append(g0["util"] if g0 else None)
+        _hist["gpu0_mem"].append(
+            round(100.0 * g0["mem_used_mb"] / g0["mem_total_mb"], 1)
+            if g0 and g0.get("mem_total_mb") else None)
+        _hist["gpu1_util"].append(g1["util"] if g1 else None)
+        _hist["gpu1_mem"].append(
+            round(100.0 * g1["mem_used_mb"] / g1["mem_total_mb"], 1)
+            if g1 and g1.get("mem_total_mb") else None)
+
+
+def _hist_loop():
+    while True:
+        try:
+            _hist_sample_once()
+        except Exception:
+            pass
+        time.sleep(HIST_INTERVAL)
+
+
+def start_history():
+    """Idempotent; called by server.py main."""
+    global _hist_started
+    if _hist_started:
+        return
+    _hist_started = True
+    threading.Thread(target=_hist_loop, daemon=True).start()
+
+
+def history():
+    with _hist_lock:
+        return {k: list(v) for k, v in _hist.items()}
+
+
+# --------------------------------------------------------------------------
+# Agents (host-bridge sidecar: METRICS_DIR/agents.json)
+# --------------------------------------------------------------------------
+# Written on the host by tools/host-agents.sh: [{machine, group, index,
+# status, summary}]. Missing file -> None -> renderer shows n/a.
+
+
+AGENTS_STALE_S = 120.0
+
+
+def read_agents():
+    """(agents_list_or_None, ts_or_None).
+
+    Schema (v2, see AGENTS.md): {"ts": epoch, "agents": [{machine, group,
+    index, status, summary}, ...]} — written atomically by tools/host-agents.sh.
+    A bare list is accepted (ts=None). Parse errors -> (None, None); the
+    renderer treats ts older than AGENTS_STALE_S as "bridge stale".
+    """
+    path = os.path.join(METRICS_DIR, "agents.json")
+    try:
+        with open(path, "r") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None, None
+    ts = None
+    if isinstance(d, dict):
+        ts = d.get("ts")
+        rows = d.get("agents")
+    else:
+        rows = d
+    if not isinstance(rows, list):
+        return None, None
+    out = []
+    for a in rows:
+        if not isinstance(a, dict):
+            continue
+        out.append({
+            "machine": str(a.get("machine", "?"))[:16],
+            "group": str(a.get("group", ""))[:12],
+            "index": a.get("index"),
+            "status": str(a.get("status", "?"))[:10],
+            # panel line budget is ~60 chars (review v2-5); render clips too
+            "summary": str(a.get("summary", ""))[:64],
+        })
+    try:
+        ts = float(ts) if ts is not None else None
+    except (TypeError, ValueError):
+        ts = None
+    return out, ts
+
+
+# --------------------------------------------------------------------------
 # Public API
 # --------------------------------------------------------------------------
 
@@ -368,6 +477,9 @@ def empty():
         "gpus": [None, None],
         "processes": None,
         "uptime_s": None,
+        "hist": {k: [] for k in _hist_keys},
+        "agents": None,
+        "agents_ts": None,
     }
 
 
@@ -393,6 +505,7 @@ def sample():
         if cpu1 and cpu2:
             cpu_delta = cpu2[0][0] - cpu1[0][0]
 
+        agents, agents_ts = read_agents()
         data = {
             "cpu_total": _cpu_pct(cpu1[0] if cpu1 else None,
                                   cpu2[0] if cpu2 else None),
@@ -409,6 +522,9 @@ def sample():
             "gpus": [_gpu(0), _gpu(1)],
             "processes": _procs(now, prev_procs, cpu_delta, ncpu),
             "uptime_s": _uptime(),
+            "hist": history(),
+            "agents": agents,
+            "agents_ts": agents_ts,
         }
 
         # Store second-half snapshots as the baseline for the next delta.

@@ -141,8 +141,8 @@ def _adopt_or_reset():
     so adopt it instead of showing the waiting screen until the next NEW. If the
     image is gone but a hash file lingers, clear the hash so the next GET is
     "-" (forces a stream)."""
-    global _staged
-    if _staged is not None:
+    global _staged, _dirty   # _dirty MUST be global: a function-local
+    if _staged is not None:  # assignment leaves draw() skipping the adopt
         return
     path = _stage_path()
     try:

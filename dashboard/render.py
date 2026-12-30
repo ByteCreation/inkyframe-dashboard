@@ -1,12 +1,17 @@
-"""800x480 btop-style dashboard renderer for the Inky Frame 7.3".
+"""800x480 btop-style dashboard renderer for the Inky Frame 7.3" (v2).
 
 render(metrics, nonce, ts) -> PIL RGB Image, deterministic for a given
-(metrics, nonce, ts). White background, black frames/text, palette colours
-only for bars/accents. A fixed top-right nonce block (white bg, black text)
-is drawn last so the vision verifier can always read it.
+(metrics, nonce, ts). ASCII-TUI aesthetic: box-drawing frames, bracketed
+section headers, sparkline history (5-min windows), status colours, 7-colour
+ACeP palette only. The fixed top-right nonce block is drawn last so the
+vision verifier can always read it.
+
+Metrics contract (dashboard/metrics.py sample()): cpu_total, cpu_cores,
+cpu_temp, loadavg, mem, disk, net, gpus[2], processes, uptime_s,
+hist{cpu,mem,gpu0_util,gpu0_mem,gpu1_util,gpu1_mem}, agents[{machine,group,
+index,status,summary}].
 """
 
-import math
 import os
 import time
 
@@ -61,12 +66,70 @@ def _status_color(pct):
     return GREEN
 
 
+# herdr agent_status -> dot colour
+def _agent_color(status):
+    s = (status or "").lower()
+    if s in ("working", "busy", "running"):
+        return YELLOW
+    if s in ("idle", "done", "ready"):
+        return GREEN
+    if s in ("error", "failed", "stalled"):
+        return RED
+    return BLUE
+
+
 def _fmt_pct(v):
     return "n/a" if v is None else "%d%%" % round(v)
 
 
 def _fmt_gb(mb):
     return "n/a" if mb is None else "%.1fG" % (mb / 1024.0)
+
+
+def _fmt_uptime(secs):
+    if secs is None:
+        return None
+    secs = int(secs)
+    d, rem = divmod(secs, 86400)
+    h, rem = divmod(rem, 3600)
+    m, _ = divmod(rem, 60)
+    if d:
+        return "%dd %dh" % (d, h)
+    if h:
+        return "%dh %dm" % (h, m)
+    return "%dm" % m
+
+
+# --------------------------------------------------------------------------
+# Primitives
+# --------------------------------------------------------------------------
+
+def _box(draw, x0, y0, x1, y1, title):
+    """Framed section with a bracketed header knocked out of the top border.
+
+    Width-2 rules: 1px lines break up under ACeP dither (review v2 rec 7).
+    """
+    draw.rectangle([x0, y0, x1, y1], outline=BLACK, width=2)
+    f = _font(12, bold=True)
+    t = "[%s]" % title
+    tw = draw.textlength(t, font=f)
+    draw.rectangle([x0 + 6, y0 - 6, x0 + 8 + tw, y0 + 7], fill=WHITE)
+    draw.text((x0 + 7, y0 - 6), t, font=f, fill=BLACK)
+
+
+def _spark(draw, x, y, w, h, vals, color):
+    """btop-style vertical bar sparkline; None values render as 0."""
+    vals = list(vals)
+    if not vals:
+        return
+    n = len(vals)
+    bw = max(1.0, w / n)
+    for i, v in enumerate(vals):
+        frac = 0.0 if v is None else max(0.0, min(1.0, v / 100.0))
+        bh = h * frac
+        draw.rectangle([x + i * bw, y + h - bh, x + (i + 1) * bw - 1, y + h],
+                       fill=color)
+    draw.rectangle([x, y, x + w, y + h], outline=BLACK, width=1)
 
 
 def _bar(draw, x, y, w, h, frac, color=None):
@@ -82,211 +145,148 @@ def _bar(draw, x, y, w, h, frac, color=None):
         draw.rectangle([x + 2, y + 2, x + 2 + iw, y + h - 2], fill=color)
 
 
-def _frame(draw, x0, y0, x1, y1):
-    draw.rectangle([x0, y0, x1, y1], outline=BLACK, width=2)
-
-
 # --------------------------------------------------------------------------
 # Sections
 # --------------------------------------------------------------------------
 
-
-def _draw_gpu(draw, m, top=8, bottom=214):
-    """Top ~45%: one panel per GPU side by side (stacked if >2)."""
-    _frame(draw, 8, top, W - 8, bottom)
-    draw.text((16, top + 6), "GPU", font=_font(20, bold=True), fill=BLACK)
-
-    gpus = m.get("gpus") or [None, None]
-    gpus = list(gpus)
-    while len(gpus) < 2:
-        gpus.append(None)
-
-    area_top = top + 34
-    area_h = bottom - area_top - 6
-
-    if all(g is None for g in gpus):
-        # Single n/a panel, centred.
-        draw.text((W // 2 - 90, area_top + area_h // 2 - 20), "GPU: n/a",
-                  font=_font(28, bold=True), fill=BLACK)
-        return
-
-    stacked = len(gpus) > 2
-    n = len(gpus)
-    for i, g in enumerate(gpus[:max(2, n)]):
-        if stacked:
-            px, py = 14, area_top + i * (area_h // n)
-            pw, ph = W - 28, area_h // n - 4
-        else:
-            pw = (W - 28 - 8) // 2
-            px = 14 + i * (pw + 8)
-            py, ph = area_top, area_h
-
-        draw.text((px + 4, py + 2), "GPU %d" % i, font=_font(20, bold=True),
-                  fill=BLACK)
-
-        if g is None:
-            draw.text((px + 4, py + 34), "n/a", font=_font(40, bold=True),
-                      fill=BLACK)
-            continue
-
-        # Big util % + temp on the right.
-        util = g.get("util")
-        draw.text((px + 4, py + 26), _fmt_pct(util if util is not None else None),
-                  font=_font(40, bold=True), fill=BLACK)
-        temp = g.get("temp_c")
-        temp_s = "n/a" if temp is None else "%.0f°C" % temp
-        tw = draw.textlength(temp_s, font=_font(20))
-        draw.text((px + pw - 8 - tw, py + 40), temp_s, font=_font(20), fill=BLACK)
-
-        # Util bar (label above the bar so it stays legible on any fill).
-        by = py + 84
-        draw.text((px + 4, by - 15), "UTIL", font=_font(12), fill=BLACK)
-        _bar(draw, px + 4, by, pw - 8, 14,
-             None if util is None else util / 100.0)
-
-        # VRAM bar.
-        vy = py + 116
-        mu, mt = g.get("mem_used_mb"), g.get("mem_total_mb")
-        frac = None
-        if mu is not None and mt:
-            frac = mu / mt
-        used_s = _fmt_gb(mu)
-        tot_s = _fmt_gb(mt)
-        draw.text((px + 4, vy - 15), "VRAM %s/%s" % (used_s, tot_s),
-                  font=_font(12), fill=BLACK)
-        _bar(draw, px + 4, vy, pw - 8, 14, frac, color=BLUE)
-
-
-def _draw_cpu(draw, m, top=220, bottom=336):
-    """Middle ~25%: total %, per-core bars, load averages."""
-    _frame(draw, 8, top, W - 8, bottom)
-    draw.text((16, top + 4), "CPU", font=_font(20, bold=True), fill=BLACK)
-
+def _draw_cpu(draw, m):
+    # CPU left; CORES right but starting BELOW the nonce block (fixed
+    # verifier geometry (592,8)-(792,68) — v2 layout, review pass 1).
+    _box(draw, 8, 30, 300, 148, "CPU")
     total = m.get("cpu_total")
-    draw.text((16, top + 30), _fmt_pct(total), font=_font(40, bold=True),
-              fill=BLACK)
-
-    # Load averages + CPU temp under the big number.
+    draw.text((16, 40), _fmt_pct(total), font=_font(40, bold=True), fill=BLACK)
+    hist = (m.get("hist") or {}).get("cpu") or []
+    _spark(draw, 16, 92, 276, 28, hist, _status_color(total))
+    draw.text((200, 80), "last 5m", font=_font(12), fill=BLACK)
     la = m.get("loadavg")
-    load_s = "n/a" if not la else "load %.2f %.2f %.2f" % tuple(la[:3])
-    draw.text((16, top + 78), load_s, font=_font(12), fill=BLACK)
-    temp = m.get("cpu_temp")
-    temp_s = "n/a" if temp is None else "cpu %.1f°C" % temp
-    draw.text((16, top + 94), temp_s, font=_font(12), fill=BLACK)
+    line = "load %.2f %.2f %.2f" % tuple(la[:3]) if la else "load n/a"
+    if m.get("cpu_temp") is not None:
+        line += " · %.0f°C" % m["cpu_temp"]
+    draw.text((16, 126), line, font=_font(12), fill=BLACK)
 
-    # Per-core thin horizontal bars, compact grid.
+    _box(draw, 308, 76, 792, 148, "CORES")
     cores = m.get("cpu_cores") or []
-    n = len(cores)
-    if n == 0:
-        draw.text((220, top + 50), "cores: n/a", font=_font(14), fill=BLACK)
-        return
-    cols = 1 if n <= 8 else (2 if n <= 16 else 4)
-    rows = math.ceil(n / cols)
-    ax0, ax1 = 200, W - 16
-    ay0, ay1 = top + 8, bottom - 8
-    col_w = (ax1 - ax0) // cols
-    row_h = min(14, (ay1 - ay0) // max(1, rows))
-    bar_h = min(10, row_h - 3)
-    for i, pct in enumerate(cores):
-        cx = ax0 + (i % cols) * col_w
-        cy = ay0 + (i // cols) * row_h
-        if cy + bar_h > ay1:
-            break  # not enough room for the rest; drop gracefully
-        draw.text((cx, cy - 1), str(i), font=_font(12), fill=BLACK)
-        _bar(draw, cx + 18, cy, col_w - 26, bar_h,
+    cols = 4
+    cw = (792 - 308 - 16) // cols
+    for i, pct in enumerate(cores[:cols * 4]):
+        cx = 316 + (i % cols) * cw
+        cy = 90 + (i // cols) * 14
+        draw.text((cx, cy), "%2d" % i, font=_font(12), fill=BLACK)
+        _bar(draw, cx + 24, cy + 1, cw - 62, 8,
              None if pct is None else pct / 100.0)
+        draw.text((cx + cw - 34, cy), _fmt_pct(pct), font=_font(12), fill=BLACK)
 
 
-def _draw_ram(draw, m, top=342, bottom=396):
-    """RAM used/available bar + swap if present."""
-    _frame(draw, 8, top, W - 8, bottom)
+def _draw_mem(draw, m):
+    _box(draw, 8, 154, 792, 198, "RAM")
     mem = m.get("mem")
-    draw.text((16, top + 4), "RAM", font=_font(20, bold=True), fill=BLACK)
     if not mem:
-        draw.text((90, top + 8), "n/a", font=_font(20), fill=BLACK)
+        draw.text((16, 166), "n/a", font=_font(20, bold=True), fill=BLACK)
         return
-
-    used_pct = mem.get("used_pct")
-    frac = None if used_pct is None else used_pct / 100.0
-    _bar(draw, 90, top + 8, 420, 20, frac)
-    txt = "%s/%s (%s)" % (_fmt_gb(mem.get("used_mb")),
-                          _fmt_gb(mem.get("total_mb")), _fmt_pct(used_pct))
-    draw.text((520, top + 10), txt, font=_font(14), fill=BLACK)
-
-    # Swap row.
-    swap_pct = mem.get("swap_pct")
-    if swap_pct is None:
-        draw.text((90, top + 36), "swap: none", font=_font(12), fill=BLACK)
-    else:
-        sfrac = swap_pct / 100.0
-        _bar(draw, 140, top + 34, 370, 14, sfrac)
-        draw.text((16, top + 35), "SWAP", font=_font(12), fill=BLACK)
-        stxt = "%s/%s (%s)" % (_fmt_gb(mem.get("swap_used_mb")),
-                               _fmt_gb(mem.get("swap_total_mb")),
-                               _fmt_pct(swap_pct))
-        draw.text((520, top + 34), stxt, font=_font(12), fill=BLACK)
+    _bar(draw, 16, 164, 380, 20, mem.get("used_pct", 0) / 100.0)
+    txt = "%s/%s (%s)" % (_fmt_gb(mem.get("used_mb")), _fmt_gb(mem.get("total_mb")),
+                          _fmt_pct(mem.get("used_pct")))
+    draw.text((404, 166), txt, font=_font(14), fill=BLACK)
+    hist = (m.get("hist") or {}).get("mem") or []
+    _spark(draw, 560, 158, 224, 32, hist, _status_color(mem.get("used_pct")))
 
 
-def _fmt_uptime(secs):
-    if secs is None:
-        return None
-    secs = int(secs)
-    d, rem = divmod(secs, 86400)
-    h, rem = divmod(rem, 3600)
-    mi = rem // 60
-    if d:
-        return "%dd %dh" % (d, h)
-    if h:
-        return "%dh %dm" % (h, mi)
-    return "%dm" % mi
+def _draw_gpu(draw, m, idx, x0):
+    x1 = x0 + 388
+    g = (m.get("gpus") or [None, None])[idx]
+    _box(draw, x0, 204, x1, 302, "GPU %d" % idx)
+    if g is None:
+        draw.text((x0 + 12, 240), "n/a", font=_font(28, bold=True), fill=BLACK)
+        return
+    util = g.get("util")
+    draw.text((x0 + 12, 218), _fmt_pct(util), font=_font(28, bold=True), fill=BLACK)
+    temp = g.get("temp_c")
+    if temp is not None:
+        t_s = "%.0f°C" % temp
+        tw = draw.textlength(t_s, font=_font(14))
+        draw.text((x1 - 12 - tw, 222), t_s, font=_font(14), fill=BLACK)
+    hist_u = (m.get("hist") or {}).get("gpu%d_util" % idx) or []
+    _spark(draw, x0 + 110, 220, 150, 28, hist_u, _status_color(util))
+    mu, mt = g.get("mem_used_mb"), g.get("mem_total_mb")
+    frac = round(100.0 * mu / mt, 1) / 100.0 if mu and mt else None
+    _bar(draw, x0 + 12, 256, 200, 14, frac, color=BLUE)
+    draw.text((x0 + 12, 274), "VRAM %s/%s %s" % (_fmt_gb(mu), _fmt_gb(mt),
+              _fmt_pct(frac * 100 if frac is not None else None)),
+              font=_font(12), fill=BLACK)
+    hist_m = (m.get("hist") or {}).get("gpu%d_mem" % idx) or []
+    _spark(draw, x0 + 220, 252, 150, 20, hist_m, _status_color(
+        frac * 100 if frac is not None else None))
 
 
-def _draw_bottom(draw, m, top=402, bottom=472):
-    """Bottom strip ~18%: left = disks/net/temps/uptime, right = top-5 procs."""
-    _frame(draw, 8, top, W - 8, bottom)
-    f12 = _font(12)
-    lh = 13
-    y = top + 5
+def _draw_agents(draw, m):
+    _box(draw, 8, 308, 792, 414, "AGENTS")
+    agents = m.get("agents")
+    if not agents:
+        draw.text((16, 322), "agents: n/a (host bridge not writing agents.json)",
+                  font=_font(12), fill=BLACK)
+        return
+    # stale bridge -> don't show dead agents as active (review v2-2)
+    ts = m.get("agents_ts")
+    if ts is not None and time.time() - ts > 120.0:
+        draw.text((16, 322), "agents: n/a (bridge stale)", font=_font(12),
+                  fill=BLACK)
+        return
+    y = 318
+    cap = 6                      # box fits six rows at 14px pitch
+    for a in agents[:cap]:
+        color = _agent_color(a.get("status"))
+        draw.ellipse([16, y + 3, 24, y + 11], fill=color, outline=BLACK)
+        head = "%s·%s·%s %s" % (a.get("machine", "?"), a.get("group", ""),
+                                a.get("index", "?"), a.get("status", "?"))
+        draw.text((32, y), head, font=_font(12, bold=True), fill=BLACK)
+        summ = a.get("summary") or ""
+        if summ:
+            # summary on the same line, after the head, clipped to the box
+            hx = 32 + draw.textlength(head, font=_font(12, bold=True)) + 8
+            avail = 784 - hx
+            while summ and draw.textlength("— " + summ, font=_font(12)) > avail:
+                summ = summ[:-1]
+            draw.text((hx, y), "— " + summ, font=_font(12), fill=BLACK)
+        y += 14
+    if len(agents) > cap:
+        more = "+%d more" % (len(agents) - cap)
+        tw = draw.textlength(more, font=_font(12))
+        draw.text((784 - tw, y + 2), more, font=_font(12), fill=BLACK)
 
-    # Left column.
+
+def _draw_sys(draw, m):
+    _box(draw, 8, 420, 792, 474, "SYS")
+    f = _font(12)
+    y = 428
     lx = 16
-    lines = []
     for d in (m.get("disk") or [])[:2]:
-        lines.append("%s %s/%sG %s" % (d["mount"], d["used_gb"], d["total_gb"],
-                                       _fmt_pct(d.get("pct"))))
+        _bar(draw, lx, y + 2, 120, 8, (d.get("pct") or 0) / 100.0)
+        draw.text((lx + 126, y), "%s %s/%sG %s" % (d["mount"], d["used_gb"],
+                  d["total_gb"], _fmt_pct(d.get("pct"))), font=f, fill=BLACK)
+        y += 14
     net = m.get("net")
     if net and net.get("iface"):
-        rx = net.get("rx_kbs")
-        tx = net.get("tx_kbs")
-        rx_s = "n/a" if rx is None else "%.0f" % rx
-        tx_s = "n/a" if tx is None else "%.0f" % tx
-        lines.append("net %s dn %s up %s KB/s" % (net["iface"], rx_s, tx_s))
+        draw.text((lx, y), "net %s dn %s up %s KB/s" % (net["iface"],
+                  net.get("rx_kbs"), net.get("tx_kbs")), font=f, fill=BLACK)
     else:
-        lines.append("net n/a")
-    temps = []
-    for i, g in enumerate(m.get("gpus") or []):
-        if g and g.get("temp_c") is not None:
-            temps.append("g%d %.0f" % (i, g["temp_c"]))
-    if temps:
-        lines.append(" ".join(temps))
+        draw.text((lx, y), "net n/a", font=f, fill=BLACK)
     up = _fmt_uptime(m.get("uptime_s"))
     if up:
-        lines.append("up " + up)
-    for i, line in enumerate(lines[:5]):
-        draw.text((lx, y + i * lh), line[:46], font=f12, fill=BLACK)
-
-    # Right column: top-5 processes by CPU (omitted gracefully if absent).
-    rx0 = W // 2 + 4
-    procs = m.get("processes")
-    if procs:
-        for i, p in enumerate(procs[:5]):
-            draw.text((rx0, y + i * lh),
-                      "%5.1f%% %s" % (p["cpu_pct"], p["name"]),
-                      font=f12, fill=BLACK)
+        draw.text((lx, y + 14), "up " + up, font=f, fill=BLACK)
+    rx0 = 420
+    for i, p in enumerate((m.get("processes") or [])[:3]):
+        draw.text((rx0, 428 + i * 14), "%5.1f%% %s" % (p["cpu_pct"], p["name"]),
+                  font=f, fill=BLACK)
 
 
 def _draw_nonce(draw, nonce, ts):
-    """Fixed top-right freshness block: white bg, black text, drawn last."""
+    """Fixed top-right freshness block: white bg, black text, drawn LAST.
+
+    Geometry is pinned by the vision verifier contract: tools/verify.py
+    NONCE_RECT=(592,8,792,68) / TIME_RECT=(592,34,792,66) mirror these
+    coordinates; do not move, and keep no load-bearing content under the
+    block (review v2-1).
+    """
     x0, y0, x1, y1 = W - 208, 8, W - 8, 68
     draw.rectangle([x0, y0, x1, y1], fill=WHITE, outline=BLACK, width=2)
     n = str(nonce)
@@ -301,7 +301,6 @@ def _draw_nonce(draw, nonce, ts):
 # Public API
 # --------------------------------------------------------------------------
 
-
 def render(metrics, nonce, ts):
     """Render the full dashboard; returns an RGB PIL Image (800x480).
 
@@ -310,11 +309,16 @@ def render(metrics, nonce, ts):
     m = metrics or {}
     img = Image.new("RGB", (W, H), WHITE)
     draw = ImageDraw.Draw(img)
+    draw.rectangle([2, 2, W - 2, H - 2], outline=BLACK, width=2)
+    draw.text((10, 8), "inkyframe · batoubot", font=_font(14, bold=True),
+              fill=BLACK)
 
-    _draw_gpu(draw, m)
     _draw_cpu(draw, m)
-    _draw_ram(draw, m)
-    _draw_bottom(draw, m)
+    _draw_mem(draw, m)
+    _draw_gpu(draw, m, 0, 8)
+    _draw_gpu(draw, m, 1, 404)
+    _draw_agents(draw, m)
+    _draw_sys(draw, m)
     _draw_nonce(draw, nonce, ts)  # last: always on top for the verifier
 
     return img

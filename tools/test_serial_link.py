@@ -49,6 +49,9 @@ try:
         while b"\n" in buf:
             line, buf = buf.split(b"\n", 1)
             line = line.strip()
+            if phase == "skip-check" and line.startswith(b"INKY "):
+                print("SKIP-CHECK FAIL: streamed for up-to-date GET")
+                sys.exit(1)
             if phase == "await-new":
                 if line.startswith(b"NEW "):
                     new_hash = line[4:].decode().strip()
@@ -61,10 +64,14 @@ try:
                 if line.startswith(b"INKY "):
                     n = int(line.split(b" ")[1])
                     streamed_md5 = line.split(b" ")[2].decode()
-                    while b"\n" not in buf:
-                        r, _, _ = select.select([master], [], [], 5)
+                    hex_deadline = time.time() + 30
+                    while b"\n" not in buf and time.time() < hex_deadline:
+                        r, _, _ = select.select([master], [], [], 1)
                         if r:
                             buf += os.read(master, 65536)
+                    if b"\n" not in buf:
+                        print("STREAM FAIL: hex payload truncated")
+                        sys.exit(1)
                     hx, buf = buf.split(b"\n", 1)
                     data = bytes.fromhex(hx.decode())
                     truth = urllib.request.urlopen(

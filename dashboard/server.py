@@ -38,7 +38,9 @@ import palette  # noqa: E402
 
 PORT = int(os.environ.get("PORT", "8090"))
 REFRESH_INTERVAL = float(os.environ.get("REFRESH_INTERVAL", "300"))
-JPEG_QUALITY = 78
+# v2 renderer is content-dense; 64 keeps the worst-case render at the ~80KB
+# target (measured 2026-12-30 with the smoke fixture).
+JPEG_QUALITY = 64
 
 # Current state: {"jpeg": bytes, "hash": str, "ts": float} guarded by _state_lock.
 # _prev_state keeps the previous render served at /latest-prev.jpg so the
@@ -301,6 +303,7 @@ def main():
           % (PORT, REFRESH_INTERVAL), flush=True)
     t = threading.Thread(target=render_loop, daemon=True)
     t.start()
+    metrics.start_history()
     _serial_open()
     threading.Thread(target=_serial_tick, daemon=True).start()
     try:

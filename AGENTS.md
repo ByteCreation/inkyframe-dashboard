@@ -78,6 +78,9 @@ The panel dashboard becomes a btop-style ASCII TUI (800×480, 7-colour ACeP) sho
   summaries via the herdr agent-read terminal-tail heuristic (owner decision — no
   helper agent). The container-local herdr server only sees inkyframe-dev agents;
   the bridge is what makes the global view possible.
+  Schema: `{"ts": epoch, "agents": [{machine, group, index, status, summary}]}`,
+  written atomically (temp + rename). The renderer treats `ts` older than 120 s as
+  stale and shows "agents: n/a (bridge stale)" instead of dead agents as active.
 - **5-minute windows**: GPU0/GPU1 VRAM + util, CPU activity, RAM usage trended over
   the last 5 min (the refresh cadence) — sparkline/bar history, not just instants.
 - **Other btop parts** if space allows: per-core bars, disk, net, top procs, uptime.
