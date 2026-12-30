@@ -2,6 +2,7 @@ docker/bin/
 captures/
 metrics/
 herdr/
+opencode-state/
 # --- secrets guardrail (remote is PUBLIC) ---
 .secret-literals
 ssh/
